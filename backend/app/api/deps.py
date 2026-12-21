@@ -5,7 +5,6 @@ import uuid
 from fastapi import Depends, Request, Response
 
 from ..container import Container
-from ..core import metrics
 from ..core.errors import AppError
 from ..db.models import Job
 from .auth import Principal, resolve_principal
@@ -44,7 +43,6 @@ def rate_limited(bucket: str):
         for k, v in decision.headers().items():
             response.headers[k] = v
         if not decision.allowed:
-            metrics.RATE_LIMITED.labels(bucket=bucket).inc()
             raise AppError(
                 429,
                 "rate_limited",

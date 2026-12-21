@@ -21,18 +21,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .backends.base import MeshBackend
 from .container import Container, build_container
-from .core import metrics
 from .core.config import Settings, get_settings
 from .core.errors import AppError
 from .core.logging import get_logger, setup_logging
-from .core.tracing import instrument_app, instrument_engine, setup_tracing
 
 log = get_logger("app.gateway")
 
 OPENAPI_TAGS = [
     {"name": "jobs", "description": "Submit images, follow progress, download meshes."},
     {"name": "admin", "description": "API keys, dead letters, queue state. Admin key required."},
-    {"name": "health", "description": "Liveness, readiness, metrics."},
+    {"name": "health", "description": "Liveness and readiness."},
 ]
 
 
@@ -58,14 +56,12 @@ def create_app(
 ) -> FastAPI:
     s = settings or get_settings()
     setup_logging(s.log_level, s.log_json)
-    tracing_on = setup_tracing(f"{s.service_name}-api", s.otel_exporter_otlp_endpoint)
     run_worker = s.is_lite if run_worker is None else run_worker
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         c = container or build_container(s)
         await c.start(migrate=s.is_lite)
-        instrument_engine(c.engine)
         app.state.container = c
         worker_task = None
         if run_worker:
@@ -75,9 +71,7 @@ def create_app(
             worker = Worker(c, backend or create_backend(s))
             app.state.worker = worker
             worker_task = asyncio.create_task(worker.run(), name="in-process-worker")
-        log.info(
-            "gateway_started", mode=s.mode, backend=s.model_backend, in_process_worker=run_worker, tracing=tracing_on
-        )
+        log.info("gateway_started", mode=s.mode, backend=s.model_backend, in_process_worker=run_worker)
         try:
             yield
         finally:
@@ -133,10 +127,7 @@ def create_app(
             route = request.scope.get("route")
             path = getattr(route, "path", "unmatched")
             elapsed = time.perf_counter() - started
-            if s.metrics_enabled and path not in ("/metrics",):
-                metrics.HTTP_REQUESTS.labels(request.method, path, str(status)).inc()
-                metrics.HTTP_LATENCY.labels(request.method, path).observe(elapsed)
-            if path not in ("/metrics", "/healthz", "/readyz", "/health"):
+            if path not in ("/healthz", "/readyz", "/health"):
                 log.info("http_request", method=request.method, path=path, status=status, ms=round(elapsed * 1000, 1))
 
     @app.exception_handler(AppError)
@@ -163,7 +154,6 @@ def create_app(
     app.include_router(routes_health.router)
     app.include_router(routes_jobs.router)
     app.include_router(routes_admin.router)
-    instrument_app(app)
     return app
 
 

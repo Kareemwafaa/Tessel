@@ -18,7 +18,7 @@ next to the queue, which is fast and simple, or in a relational database.
 ## Decision
 
 Option 2. `jobs` and `api_keys` live in Postgres (SQLAlchemy 2 async, Alembic
-migrations). Queue messages carry only a job id and trace context.
+migrations). Queue messages carry only a job id.
 
 Every state change is a guarded update, so the row is a state machine that a
 duplicate or late message cannot corrupt:

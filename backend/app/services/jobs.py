@@ -21,10 +21,8 @@ from PIL import Image, UnidentifiedImageError
 from ..api.auth import Principal
 from ..backends.base import GenerateOptions
 from ..container import Container
-from ..core import metrics
 from ..core.errors import AppError
 from ..core.logging import get_logger
-from ..core.tracing import inject_context
 from ..db.models import Job
 from ..db.repository import DuplicateIdempotencyKey
 
@@ -104,7 +102,6 @@ async def submit_job(
         idempotency_key=idempotency_key,
         request_hash=fingerprint,
         max_attempts=s.max_attempts,
-        traceparent=inject_context(),
     )
     try:
         job = await c.jobs.create(job)
@@ -116,11 +113,10 @@ async def submit_job(
         return _replay(existing, fingerprint)
 
     try:
-        await c.queue.enqueue(str(job.id), job.traceparent)
+        await c.queue.enqueue(str(job.id))
     except Exception:
         # The row exists and is `queued`; the reconciler will enqueue it later.
         log.exception("enqueue_failed_will_reconcile", job_id=str(job.id))
-    metrics.JOBS_SUBMITTED.labels(idempotent_replay="false").inc()
     log.info("job_submitted", job_id=str(job.id), owner=principal.owner, input_sha256=sha[:12])
     return job, False
 
@@ -132,5 +128,4 @@ def _replay(existing: Job, fingerprint: str) -> tuple[Job, bool]:
             "idempotency_key_reused",
             "This Idempotency-Key was already used with a different image or options.",
         )
-    metrics.JOBS_SUBMITTED.labels(idempotent_replay="true").inc()
     return existing, True

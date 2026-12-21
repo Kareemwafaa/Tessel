@@ -24,9 +24,9 @@ async def queue(request):
 
 
 async def test_deliver_ack(queue):
-    await queue.enqueue("job-1", "00-abc-def-01")
+    await queue.enqueue("job-1")
     msg = await queue.receive("w1", block_s=0.2)
-    assert msg.job_id == "job-1" and msg.traceparent == "00-abc-def-01"
+    assert msg.job_id == "job-1"
     assert (await queue.depth())["inflight"] == 1
     await queue.ack(msg)
     assert await queue.depth() == {"ready": 0, "inflight": 0, "delayed": 0, "dead": 0}

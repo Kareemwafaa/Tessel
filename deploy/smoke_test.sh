@@ -43,4 +43,3 @@ done
 curl -fsS -o "$TMP/result.glb" "$API/v1/jobs/$ID/result"
 head -c 4 "$TMP/result.glb" | grep -q glTF || { echo "result is not a GLB"; exit 1; }
 echo "==> OK: $(wc -c <"$TMP/result.glb") byte mesh"
-curl -fsS "$API/metrics" | grep -E '^jobs_submitted_total' || true

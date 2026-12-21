@@ -214,7 +214,7 @@ def test_duplicate_messages_do_not_rerun_jobs(tmp_path):
         c = container(client)
         job_id = submit(client).json()["job_id"]
         wait_for(client, job_id)
-        client.portal.call(c.queue.enqueue, job_id, None)  # a redelivery of a finished job
+        client.portal.call(c.queue.enqueue, job_id)  # a redelivery of a finished job
         time.sleep(0.5)
         body = client.get(f"/v1/jobs/{job_id}").json()
         assert body["attempts"] == 1
@@ -282,7 +282,7 @@ def test_poison_message_is_dead_lettered(tmp_path):
         for _ in range(2):  # two workers took it and died before recording anything
             client.portal.call(c.jobs.start_attempt, job.id, "crashed-worker")
 
-        client.portal.call(c.queue.enqueue, str(job.id), None)  # the lease expired: redelivery
+        client.portal.call(c.queue.enqueue, str(job.id))  # the lease expired: redelivery
         body = wait_for(client, str(job.id))
         assert body["status"] == "failed" and body["error_code"] == "worker_lost"
         assert body["dead_lettered"] and body["attempts"] == 2
