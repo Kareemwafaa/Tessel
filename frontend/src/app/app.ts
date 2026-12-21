@@ -1,10 +1,24 @@
-import { Component, computed, ElementRef, HostListener, inject, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  HostListener,
+  inject,
+  OnDestroy,
+  OnInit,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { ApiError, ApiService, JobStatus, normalizeApiUrl, Reconstructor } from './api.service';
-import { ModelViewer } from './model-viewer';
-import { PointCloud } from './point-cloud';
-import { NgTemplateOutlet } from '@angular/common';
 import { FeedbackDialog } from './feedback-dialog';
 import { FeedbackService } from './feedback.service';
+import { explain, JOB_GONE, Problem, TOO_LARGE, WRONG_TYPE } from './messages';
+import { LINKS, PageSections } from './page-sections';
+import { Studio } from './studio/studio';
+import { sameSubject, StudioSubject, Surface } from './studio/studio-types';
 
 const POLL_MS = 2500;
 // Consecutive failed status checks tolerated before giving up (network blips
@@ -28,32 +42,54 @@ type Phase =
     }
   | { kind: 'fetching'; jobId: string }
   | { kind: 'done'; jobId: string; modelUrl: string; size: number; seconds: number }
-  | { kind: 'error'; message: string; jobId?: string };
+  | { kind: 'error'; problem: Problem; jobId?: string };
 
-// Pipeline steps shown while a job runs. The middle four match the backend's
-// optional "stage" field on GET /jobs/{id}.
+// Steps shown while a job runs. All but the first two and the last match the
+// backend's "stage" field on GET /jobs/{id}.
 const PIPELINE = [
-  { key: 'upload', label: 'Upload', status: 'Uploading' },
-  { key: 'queue', label: 'Queue', status: 'Queued' },
-  { key: 'segmenting', label: 'Segment', status: 'Removing background' },
-  { key: 'multiview', label: 'Multi-view', status: 'Generating views' },
-  { key: 'reconstructing', label: 'Reconstruct', status: 'Reconstructing' },
-  { key: 'meshing', label: 'Mesh', status: 'Cleaning up the mesh' },
-  { key: 'texturing', label: 'Texture', status: 'Baking texture' },
-  { key: 'export', label: 'Export', status: 'Exporting' },
+  { key: 'upload', label: 'Upload', status: 'Uploading the photo' },
+  { key: 'queue', label: 'Wait in line', status: 'Waiting for the GPU' },
+  { key: 'segmenting', label: 'Cut out', status: 'Cutting out the object' },
+  { key: 'multiview', label: 'Draw six views', status: 'Drawing six views' },
+  { key: 'reconstructing', label: 'Build surface', status: 'Building the surface' },
+  { key: 'meshing', label: 'Clean up', status: 'Cleaning up the mesh' },
+  { key: 'texturing', label: 'Add colour', status: 'Adding the colour' },
+  { key: 'export', label: 'Save file', status: 'Saving the file' },
 ] as const;
 type StepKey = (typeof PIPELINE)[number]['key'];
 
+/** Backdrop papers. The colours live in styles.css under the same names. */
+const PAPERS = [
+  { name: 'sky', label: 'Sky blue' },
+  { name: 'rose', label: 'Rose' },
+  { name: 'sun', label: 'Yellow' },
+  { name: 'fern', label: 'Green' },
+  { name: 'white', label: 'White' },
+  { name: 'black', label: 'Black' },
+] as const;
+const PAPER_KEY = 'tessel.paper';
+
+type View = Surface | 'split';
+const VIEWS: readonly { value: View; label: string }[] = [
+  { value: 'colour', label: 'Colour' },
+  { value: 'clay', label: 'Clay' },
+  { value: 'mesh', label: 'Mesh' },
+  { value: 'split', label: 'Split' },
+];
+const REVEAL_MS = 1600;
+
 @Component({
   selector: 'app-root',
-  imports: [FeedbackDialog, ModelViewer, NgTemplateOutlet, PointCloud],
+  imports: [FeedbackDialog, PageSections, Studio],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './app.html',
 })
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly feedback = inject(FeedbackService);
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
-  private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
+  private readonly dock = viewChild<ElementRef<HTMLElement>>('dock');
+  private readonly set = viewChild<ElementRef<HTMLElement>>('set');
   private readonly serverDialog = viewChild<ElementRef<HTMLDialogElement>>('serverDialog');
   private readonly feedbackDialog = viewChild(FeedbackDialog);
   /** The Feedback button shows only when config.json points at a Supabase project. */
@@ -69,34 +105,76 @@ export class App implements OnInit, OnDestroy {
     PIPELINE.filter((s) => s.key !== 'segmenting' || this.segmentStep()),
   );
   protected readonly resolutions = [
-    { value: 128, label: 'Fast', note: 'Rough shape, quickest' },
-    { value: 256, label: 'Balanced', note: 'Good detail for most objects' },
-    { value: 320, label: 'Fine', note: 'Most detail, slowest' },
+    { value: 128, label: 'Fast' },
+    { value: 256, label: 'Balanced' },
+    { value: 320, label: 'Fine' },
   ];
   protected readonly engines = [
-    { value: 'instantmesh', label: 'InstantMesh', note: 'Feed-forward model, about a minute', eta: 'About a minute on a GPU.' },
-    {
-      value: 'neus',
-      label: 'NeuS (classic)',
-      note: 'Fits a neural field to this object, slower',
-      eta: 'Takes a few minutes on a GPU.',
-    },
+    { value: 'instantmesh', label: 'InstantMesh', time: 'About a minute' },
+    { value: 'neus', label: 'NeuS', time: 'About six minutes' },
   ] as const;
   protected readonly engine = signal<Reconstructor>('instantmesh');
-  protected readonly engineInfo = computed(() => this.engines.find((e) => e.value === this.engine())!);
-  protected readonly resolutionNote = computed(
-    () => this.resolutions.find((r) => r.value === this.resolution())?.note ?? '',
+  /** What the strip under the studio offers. */
+  protected readonly panel = computed<'empty' | 'offline' | 'ready' | 'working' | 'done' | 'error'>(
+    () => {
+      const k = this.phase().kind;
+      if (k === 'done' || k === 'error') return k;
+      if (this.busy()) return 'working';
+      if (this.file()) return 'ready';
+      return this.apiOnline() === false ? 'offline' : 'empty';
+    },
   );
-  /** Viewer preferences on the result screen. */
-  protected readonly autoRotate = signal(true);
-  /** Which screen of the flow is showing. */
-  protected readonly view = computed<'empty' | 'ready' | 'working' | 'done'>(() => {
-    const k = this.phase().kind;
-    if (k === 'done') return 'done';
-    if (this.busy()) return 'working';
-    return this.file() ? 'ready' : 'empty';
+
+  // ---------- Studio ----------
+  protected readonly links = LINKS;
+  protected readonly papers = PAPERS;
+  protected readonly paper = signal<string>(loadPaper());
+  protected readonly views = VIEWS;
+  protected readonly view = signal<View>('split');
+  protected readonly spin = signal(false);
+  /** Where the dividing line stands, 0 (left edge) to 1. */
+  protected readonly wipe = signal(0.5);
+  /** The line is sweeping across a new model. */
+  protected readonly revealing = signal(false);
+  protected readonly triangles = signal<number | null>(null);
+  protected readonly studioFailed = signal(false);
+  protected readonly subject = computed<StudioSubject>(
+    () => {
+      const p = this.phase();
+      const photo = this.preview();
+      if (p.kind === 'done') return { kind: 'model', url: p.modelUrl };
+      if (this.busy()) return { kind: 'views', photo, grid: this.viewsUrl() };
+      return photo ? { kind: 'photo', url: photo } : { kind: 'example' };
+    },
+    { equal: sameSubject },
+  );
+  protected readonly hasLine = computed(() => {
+    const k = this.subject().kind;
+    return k === 'example' || (k === 'model' && (this.view() === 'split' || this.revealing()));
   });
-  protected readonly flowIndex = computed(() => ({ empty: 0, ready: 1, working: 1, done: 2 })[this.view()]);
+  protected readonly surface = computed<Surface>(() => {
+    const v = this.view();
+    return this.subject().kind !== 'model' || v === 'split' ? 'colour' : v;
+  });
+  /** What the canvas draws: the line's position when there is one, otherwise a single surface. */
+  protected readonly drawnWipe = computed(() => (this.hasLine() ? this.wipe() : 1));
+  protected readonly studioLabel = computed(() => {
+    switch (this.subject().kind) {
+      case 'example':
+        return 'Example 3D model of a red sofa. Drag or use the arrow keys to turn it.';
+      case 'photo':
+        return 'Your photo';
+      case 'views':
+        return this.viewsUrl()
+          ? 'Your photo and the six generated views'
+          : 'Your photo, waiting for six views';
+      case 'model':
+        return `3D model made from ${this.baseName()}. Drag or use the arrow keys to turn it.`;
+    }
+  });
+  protected readonly wipePercent = computed(() => Math.round(this.wipe() * 100));
+  private revealFrame = 0;
+
   protected readonly accept = ACCEPTED.join(',');
   protected readonly file = signal<File | null>(null);
   protected readonly preview = signal<string | null>(null);
@@ -112,6 +190,31 @@ export class App implements OnInit, OnDestroy {
   protected readonly serverDraft = signal('');
   protected readonly serverTest = signal<'idle' | 'testing' | 'ok' | 'fail' | 'invalid'>('idle');
 
+  protected readonly linkStatus = computed(() => {
+    switch (this.serverTest()) {
+      case 'testing':
+        return 'Checking the link…';
+      case 'ok':
+        return 'Connected.';
+      case 'fail':
+        return 'No answer from that link. It may still be starting, or it may not allow this site (CORS).';
+      case 'invalid':
+        return 'That doesn’t look like a web address.';
+      default:
+        return '';
+    }
+  });
+
+  /** False when the file itself is the problem, so running it again cannot help. */
+  protected readonly canRetry = computed(() => {
+    const p = this.phase();
+    return (
+      this.file() !== null &&
+      p.kind === 'error' &&
+      p.problem !== WRONG_TYPE &&
+      p.problem !== TOO_LARGE
+    );
+  });
   protected readonly busy = computed(() => {
     const k = this.phase().kind;
     return k === 'uploading' || k === 'processing' || k === 'fetching';
@@ -134,28 +237,16 @@ export class App implements OnInit, OnDestroy {
     const p = this.phase();
     return p.kind === 'processing' ? p.viewsUrl : null;
   });
-  protected readonly currentStepLabel = computed(() => this.steps()[this.stepIndex()]?.label ?? '');
   /** Index into steps() of the step currently running. */
-  protected readonly stepIndex = computed(() => this.steps().findIndex((s) => s.key === this.stepKey()));
-  protected readonly percent = computed(() => {
+  protected readonly stepIndex = computed(() =>
+    this.steps().findIndex((s) => s.key === this.stepKey()),
+  );
+  protected readonly statusText = computed(() => this.steps()[this.stepIndex()]?.status ?? '');
+  /** Read out by screen readers as the job moves on. */
+  protected readonly announcement = computed(() => {
     const p = this.phase();
-    if (p.kind !== 'processing' || p.status !== 'running' || p.progress == null) return null;
-    return Math.round(Math.min(1, Math.max(0, p.progress)) * 100);
-  });
-  protected readonly statusText = computed(() => {
-    const p = this.phase();
-    switch (p.kind) {
-      case 'idle':
-        return this.file() ? 'Ready' : 'Waiting for image';
-      case 'uploading':
-      case 'processing':
-      case 'fetching':
-        return PIPELINE.find((s) => s.key === this.stepKey())?.status ?? 'Working';
-      case 'done':
-        return 'Complete';
-      case 'error':
-        return 'Failed';
-    }
+    if (p.kind === 'done') return 'Your 3D model is ready.';
+    return this.busy() ? this.statusText() : '';
   });
   /** Object URL of the finished model, offered as a feedback attachment. */
   protected readonly modelUrl = computed(() => {
@@ -166,14 +257,14 @@ export class App implements OnInit, OnDestroy {
   protected readonly feedbackContext = computed(() => {
     const p = this.phase();
     return {
-      screen: this.view(),
+      screen: this.panel(),
       engine: this.engine(),
       removeBackground: this.removeBg(),
       resolution: this.engine() === 'neus' ? this.resolution() : null,
       jobId: this.currentJobId() ?? null,
       seconds: p.kind === 'done' ? p.seconds : null,
       modelBytes: p.kind === 'done' ? p.size : null,
-      error: p.kind === 'error' ? p.message : null,
+      error: p.kind === 'error' ? `${p.problem.title}: ${p.problem.detail}` : null,
     };
   });
 
@@ -181,6 +272,23 @@ export class App implements OnInit, OnDestroy {
     const p = this.phase();
     return 'jobId' in p ? p.jobId : undefined;
   });
+
+  constructor() {
+    // Swapping the strip removes the button that was just pressed. Move focus
+    // to the new strip so keyboard users are not sent back to the page's top.
+    let previous = this.panel();
+    effect(() => {
+      const panel = this.panel();
+      if (panel === previous) return;
+      previous = panel;
+      const hadFocus = untracked(() => this.dock()?.nativeElement.contains(document.activeElement));
+      setTimeout(() => {
+        const dock = this.dock()?.nativeElement;
+        if (hadFocus && dock && !dock.contains(document.activeElement))
+          dock.focus({ preventScroll: true });
+      });
+    });
+  }
 
   ngOnInit() {
     this.feedback.load();
@@ -194,6 +302,7 @@ export class App implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.cancel();
+    cancelAnimationFrame(this.revealFrame);
     clearInterval(this.healthTimer);
     this.setPreview(null);
     this.setPhase({ kind: 'idle' });
@@ -206,6 +315,72 @@ export class App implements OnInit, OnDestroy {
     if (url === null || url === this.apiUrl()) this.apiOnline.set(ok);
   }
 
+  protected setPaper(name: string) {
+    this.paper.set(name);
+    try {
+      localStorage.setItem(PAPER_KEY, name);
+    } catch {
+      // storage blocked: the choice lasts for this page load only
+    }
+  }
+
+  protected setView(view: View) {
+    this.stopReveal();
+    if (view === 'split') this.wipe.set(0.5);
+    this.view.set(view);
+  }
+
+  protected onShown(e: { subject: StudioSubject; triangles: number }) {
+    this.studioFailed.set(false);
+    if (e.subject.kind !== 'model') return;
+    this.triangles.set(Math.round(e.triangles));
+    this.reveal();
+  }
+
+  protected onStudioFailed() {
+    this.studioFailed.set(true);
+  }
+
+  /** The line sweeps across once: the mesh first, then its colour. */
+  private reveal() {
+    this.stopReveal();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    this.wipe.set(0);
+    this.revealing.set(true);
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / REVEAL_MS));
+      this.wipe.set(t * t * (3 - 2 * t));
+      if (t < 1) this.revealFrame = requestAnimationFrame(step);
+      else this.stopReveal();
+    };
+    this.revealFrame = requestAnimationFrame(step);
+  }
+
+  private stopReveal() {
+    cancelAnimationFrame(this.revealFrame);
+    this.revealing.set(false);
+  }
+
+  protected dragLine(e: PointerEvent) {
+    const line = e.currentTarget as HTMLElement;
+    if (e.type === 'pointerdown') {
+      this.stopReveal();
+      line.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!line.hasPointerCapture(e.pointerId)) return;
+    const box = this.set()!.nativeElement.getBoundingClientRect();
+    this.wipe.set(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)));
+  }
+
+  protected keyLine(e: KeyboardEvent) {
+    const by: Record<string, number> = { ArrowLeft: -0.03, ArrowRight: 0.03, Home: -1, End: 1 };
+    if (!(e.key in by)) return;
+    e.preventDefault();
+    this.wipe.update((x) => Math.min(1, Math.max(0, x + by[e.key])));
+  }
+
   protected openServerDialog() {
     this.serverDraft.set(this.apiSource() === 'custom' ? (this.apiUrl() ?? '') : '');
     this.serverTest.set('idle');
@@ -214,6 +389,17 @@ export class App implements OnInit, OnDestroy {
 
   protected openFeedback() {
     this.feedbackDialog()?.open();
+  }
+
+  /** In-page links. A plain #hash would drop the running job's ?job= because of <base href>. */
+  protected jumpTo(e: Event, id: string) {
+    e.preventDefault();
+    const target = document.getElementById(id);
+    if (!target) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   }
 
   protected closeServerDialog() {
@@ -288,11 +474,11 @@ export class App implements OnInit, OnDestroy {
   private pickFile(f: File | undefined) {
     if (!f) return;
     if (!ACCEPTED.includes(f.type)) {
-      this.setPhase({ kind: 'error', message: 'Unsupported file type. Use a PNG, JPEG or WebP image.' });
+      this.setPhase({ kind: 'error', problem: WRONG_TYPE });
       return;
     }
     if (f.size > MAX_BYTES) {
-      this.setPhase({ kind: 'error', message: 'This image is larger than 10 MB. Resize it and try again.' });
+      this.setPhase({ kind: 'error', problem: TOO_LARGE });
       return;
     }
     this.cancel();
@@ -319,6 +505,9 @@ export class App implements OnInit, OnDestroy {
       let jobId: string;
       if (file) {
         this.segmentStep.set(this.removeBg());
+        this.view.set('colour');
+        this.spin.set(false);
+        this.triangles.set(null);
         this.setPhase({ kind: 'uploading' });
         jobId = await this.api.createJob(
           file,
@@ -331,11 +520,19 @@ export class App implements OnInit, OnDestroy {
           signal,
         );
       } else {
+        this.view.set('colour');
         jobId = resumeId!;
       }
       this.jobId = jobId;
       setJobInUrl(jobId);
-      this.setPhase({ kind: 'processing', jobId, status: 'queued', progress: null, stage: null, viewsUrl: null });
+      this.setPhase({
+        kind: 'processing',
+        jobId,
+        status: 'queued',
+        progress: null,
+        stage: null,
+        viewsUrl: null,
+      });
 
       let failures = 0;
       for (;;) {
@@ -344,13 +541,15 @@ export class App implements OnInit, OnDestroy {
           job = await this.api.getJob(jobId, signal);
           failures = 0;
         } catch (err) {
-          const transient = err instanceof TypeError || (err instanceof ApiError && err.status >= 500);
+          const transient =
+            err instanceof TypeError || (err instanceof ApiError && err.status >= 500);
           if (!transient || ++failures >= MAX_POLL_FAILURES) throw err;
           await sleep(POLL_MS * failures, signal);
           continue;
         }
         if (!file && job.createdAt && job.createdAt < start) start = this.startTimer(job.createdAt);
-        if (job.status === 'failed') throw new Error(job.error || 'The reconstruction failed on the server.');
+        if (job.status === 'failed')
+          throw new Error(job.error || 'The reconstruction failed on the server.');
         if (job.status === 'succeeded') {
           // Fetch the .glb once and reuse it for both the viewer and the download
           // link (an <a download> pointing at another origin is ignored by browsers).
@@ -363,11 +562,6 @@ export class App implements OnInit, OnDestroy {
             size: glb.size,
             seconds: Math.round((Date.now() - start) / 1000),
           });
-          // On narrow screens the viewer sits below the controls; bring it into view.
-          const stage = this.stage()?.nativeElement;
-          if (stage && stage.getBoundingClientRect().top > window.innerHeight * 0.5) {
-            stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
           return;
         }
         this.setPhase({
@@ -382,17 +576,12 @@ export class App implements OnInit, OnDestroy {
       }
     } catch (err) {
       if (signal.aborted) return;
-      let message =
-        err instanceof TypeError
-          ? 'Could not reach the generation server. Check that the backend is running.'
-          : err instanceof Error
-            ? err.message
-            : String(err);
+      let problem = explain(err);
       if (!file && err instanceof ApiError && err.status === 404) {
-        message = 'That job no longer exists on the server. Upload the image again to start a new one.';
+        problem = JOB_GONE;
         setJobInUrl(null);
       }
-      this.setPhase({ kind: 'error', message, jobId: this.jobId });
+      this.setPhase({ kind: 'error', problem, jobId: this.jobId });
     } finally {
       if (this.abort === ctrl) this.stopTimer();
     }
@@ -400,6 +589,12 @@ export class App implements OnInit, OnDestroy {
 
   protected cancelJob() {
     this.cancel();
+    setJobInUrl(null);
+    this.setPhase({ kind: 'idle' });
+  }
+
+  /** Leaves an error and goes back to the settings, or to the start without a photo. */
+  protected dismissError() {
     setJobInUrl(null);
     this.setPhase({ kind: 'idle' });
   }
@@ -412,6 +607,10 @@ export class App implements OnInit, OnDestroy {
     this.setPhase({ kind: 'idle' });
     const input = this.fileInput()?.nativeElement;
     if (input) input.value = '';
+  }
+
+  protected formatCount(n: number) {
+    return n.toLocaleString('en');
   }
 
   protected formatBytes(n: number) {
@@ -457,6 +656,16 @@ export class App implements OnInit, OnDestroy {
     clearInterval(this.timer);
     this.timer = undefined;
   }
+}
+
+function loadPaper(): string {
+  try {
+    const saved = localStorage.getItem(PAPER_KEY);
+    if (PAPERS.some((p) => p.name === saved)) return saved!;
+  } catch {
+    // storage blocked
+  }
+  return PAPERS[0].name;
 }
 
 function sleep(ms: number, signal: AbortSignal) {

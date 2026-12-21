@@ -8,11 +8,11 @@
 A two-stage generative reconstruction pipeline (multi-view diffusion, then a neural signed distance field)
 served by a production-style API, with a web app to drive it.
 
-[![Web app](https://img.shields.io/badge/web%20app-GitHub%20Pages-c8f560?labelColor=0b0e12)](https://kareemwafaa.github.io/Tessel/)
+[![Web app](https://img.shields.io/badge/web%20app-GitHub%20Pages-a5c6ec?labelColor=16181d)](https://kareemwafaa.github.io/Tessel/)
 
 <!-- DEMO VIDEO: save a short recording as docs/media/demo.gif (or drag an .mp4 into a
      GitHub comment and paste the link here), then replace the image below. -->
-<img src="docs/media/tessel-landing.png" alt="The Tessel web app: drop a photo to generate a 3D model" width="860">
+<img src="docs/media/tessel-landing.png" alt="The Tessel web app: a red sofa on a blue backdrop, half shown as a surface and half as its mesh" width="860">
 
 </div>
 
@@ -186,12 +186,12 @@ also get a public URL. Docker and the full multi-service setup are described in
 The frontend (Angular, in [`frontend/`](frontend/)) is a static site hosted on GitHub Pages:
 **https://kareemwafaa.github.io/Tessel/**. It can talk to any backend:
 
-- click **Server** in the top-right corner and paste the backend URL, or
+- click the GPU status in the top-right corner and paste the backend URL, or
 - add `?api=<backend URL>` to the page address (this is what the notebook's link does).
 
 The choice is remembered in your browser.
 
-A **Feedback** button lets visitors rate a result and, if they choose, attach their photo and the
+A **Give feedback** button beside each finished model lets visitors rate a result and, if they choose, attach their photo and the
 model. It goes straight to a private Supabase table with no server to run; see
 [docs/feedback.md](docs/feedback.md).
 

@@ -1,289 +1,422 @@
-<input #fileInput type="file" class="visually-hidden" [accept]="accept" (change)="onFileChange($event)" />
+<input
+  #fileInput
+  type="file"
+  class="visually-hidden"
+  tabindex="-1"
+  aria-hidden="true"
+  [accept]="accept"
+  (change)="onFileChange($event)"
+/>
+<p class="visually-hidden" aria-live="polite">{{ announcement() }}</p>
 
-<header class="nav">
-  <a class="wordmark" href="./" aria-label="Tessel home">
-    <svg viewBox="0 0 32 32" aria-hidden="true">
-      <g fill="none" stroke="currentColor" stroke-width="1.4">
-        <ellipse cx="16" cy="6.5" rx="4.5" ry="1.5" />
-        <ellipse cx="16" cy="11.5" rx="8" ry="2.4" />
-        <ellipse cx="16" cy="21.5" rx="7.5" ry="2.25" />
-        <ellipse cx="16" cy="26.5" rx="4" ry="1.3" />
-      </g>
-      <ellipse cx="16" cy="16.5" rx="9.5" ry="2.8" fill="none" stroke="var(--accent)" stroke-width="1.8" />
-    </svg>
-    <span>TESSEL</span>
-  </a>
-
-  <ol class="flow" aria-label="Progress">
-    @for (label of ['Photo', 'Generate', 'Model']; track label; let i = $index) {
-      <li [class.on]="i === flowIndex()" [class.past]="i < flowIndex()">
-        <span class="flow-num">{{ i + 1 }}</span>{{ label }}
-      </li>
-    }
-  </ol>
-
-  <button type="button" class="server" (click)="openServerDialog()"
-    [attr.data-state]="apiOnline() === null ? 'checking' : apiOnline() ? 'online' : 'offline'"
-    [attr.aria-label]="'Generation server: ' + (apiOnline() === null ? 'connecting' : apiOnline() ? 'up' : 'down') + '. Change server'">
-    <span class="dot"></span>{{ apiOnline() === null ? 'Connecting' : apiOnline() ? 'Server up' : 'Server down' }}
-  </button>
-</header>
-
-<main class="page">
-  @switch (view()) {
-    <!-- 1. No image yet -->
-    @case ('empty') {
-      <section class="hero">
-        <div class="hero-copy">
-          <p class="kicker mono">Single-image 3D reconstruction</p>
-          <h1>Photo in.<br /><span class="accent">Mesh out.</span></h1>
-          <p class="lede">Drop a picture of an object. Tessel generates new views of it, reconstructs the surface and hands you a textured GLB, in a few minutes.</p>
-
-          <button type="button" class="drop vf" [class.dragging]="dragging()" (click)="browse()">
-            <span class="drop-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            </span>
-            <span class="drop-text">
-              <span class="drop-title">
-                @if (dragging()) { Release to upload } @else {
-                  <span class="on-pointer">Drop a photo, or click to browse</span><span class="on-touch">Choose a photo</span>
-                }
-              </span>
-              <span class="drop-sub mono">PNG · JPEG · WEBP — max 10 MB</span>
-            </span>
-          </button>
-          <p class="drop-note">Tip: a single solid object on a plain white background. Faces and glass or see-through items are still experimental.</p>
-        </div>
-        <div class="hero-visual">
-          <app-point-cloud />
-          <span class="axis-label mono tl">pts 2,600</span>
-          <span class="axis-label mono br">y ↑ · x →</span>
-        </div>
-      </section>
-
-      @if (phase(); as p) {
-        @if (p.kind === 'error') {
-          <p class="banner" role="alert">{{ p.message }}</p>
-        }
-      }
-
-      @if (apiOnline() === false) {
-        <aside class="offline-note">
-          <span class="dot" aria-hidden="true"></span>
-          <p>
-            <strong>No generation server is connected.</strong>
-            The model runs on a GPU that is switched on for demos only. If you have a server link,
-            connect it here.
-          </p>
-          <div class="offline-actions">
-            <button type="button" class="btn quiet" (click)="openServerDialog()">Connect a server</button>
-          </div>
-        </aside>
-      }
-
-      <ul class="tips">
-        <li><span class="mono">01</span><strong>One object</strong><span>A single thing, fully in frame. Not a scene or a group.</span></li>
-        <li><span class="mono">02</span><strong>Plain background</strong><span>The subject is cut out automatically; a clean backdrop helps.</span></li>
-        <li><span class="mono">03</span><strong>Even light</strong><span>Soft light and a three-quarter angle reveal the most shape.</span></li>
-      </ul>
+<div class="first-screen" [attr.data-paper]="paper()" [attr.data-panel]="panel()">
+  <section
+    #set
+    class="set"
+    aria-label="Studio"
+    [class.dragging]="dragging()"
+    [style.--wipe]="wipe() * 100 + '%'"
+  >
+    @if (subject().kind === 'example') {
+      <div class="wall" aria-hidden="true">
+        <span class="word solid"></span>
+        <span class="word mesh"></span>
+      </div>
     }
 
-    <!-- 2. Image chosen, or generating -->
-    @case ('ready') {
-      <ng-container *ngTemplateOutlet="workspace" />
-    }
-    @case ('working') {
-      <ng-container *ngTemplateOutlet="workspace" />
+    @defer (on immediate) {
+      <app-studio
+        [subject]="subject()"
+        [surface]="surface()"
+        [wipe]="drawnWipe()"
+        [spin]="spin()"
+        [label]="studioLabel()"
+        (shown)="onShown($event)"
+        (failed)="onStudioFailed()"
+      />
     }
 
-    <!-- 3. Result -->
-    @case ('done') {
-      @let d = phase();
-      @if (d.kind === 'done') {
-        <section class="stage result">
-          <app-model-viewer [src]="d.modelUrl" [alt]="'3D model made from ' + baseName()" [autoRotate]="autoRotate()" />
-          @if (preview(); as src) {
-            <figure class="pip vf"><img [src]="src" alt="Original photo" /><figcaption class="mono">Source</figcaption></figure>
-          }
-          <div class="viewer-tools">
-            <button type="button" [class.on]="autoRotate()" (click)="autoRotate.set(!autoRotate())" [attr.aria-pressed]="autoRotate()">
-              Turntable
+    @if (hasLine() && !studioFailed()) {
+      <div
+        class="line"
+        role="slider"
+        tabindex="0"
+        aria-label="Compare the surface with its mesh"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        [attr.aria-valuenow]="wipePercent()"
+        (pointerdown)="dragLine($event)"
+        (pointermove)="dragLine($event)"
+        (keydown)="keyLine($event)"
+      >
+        <span class="grip" aria-hidden="true"
+          ><svg viewBox="0 0 24 24"><path d="M9 6 3.5 12 9 18M15 6l5.5 6L15 18" /></svg
+        ></span>
+      </div>
+    }
+
+    <header class="nav">
+      <a class="wordmark" href="./" aria-label="Tessel home">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2">
+            <ellipse cx="16" cy="6" rx="5" ry="1.7" />
+            <ellipse cx="16" cy="11" rx="9" ry="2.6" />
+            <ellipse cx="16" cy="16.5" rx="11" ry="3.1" />
+            <ellipse cx="16" cy="22" rx="8.5" ry="2.5" />
+            <ellipse cx="16" cy="27" rx="4.5" ry="1.5" />
+          </g>
+        </svg>
+        <span>Tessel</span>
+      </a>
+      <nav>
+        <a class="wide-only" href="#how" (click)="jumpTo($event, 'how')">How it works</a>
+        <a class="wide-only" href="#expect" (click)="jumpTo($event, 'expect')">What to expect</a>
+        <a class="wide-only" [href]="links.repo">GitHub</a>
+        <button
+          type="button"
+          class="gpu"
+          (click)="openServerDialog()"
+          [attr.data-online]="apiOnline()"
+        >
+          <span class="dot" aria-hidden="true"></span
+          >{{
+            apiOnline() === null ? 'Connecting' : apiOnline() ? 'GPU connected' : 'No GPU connected'
+          }}
+        </button>
+      </nav>
+    </header>
+
+    @if (subject().kind === 'example') {
+      <figure class="example-photo">
+        <img src="studio/example-photo.webp" alt="" width="960" height="720" />
+        <figcaption>
+          Example. <a href="#expect" (click)="jumpTo($event, 'expect')">See real results</a>
+        </figcaption>
+      </figure>
+    }
+    @if (studioFailed()) {
+      <p class="studio-note">
+        {{
+          panel() === 'done'
+            ? 'This browser couldn’t draw the model, but you can still download it.'
+            : 'This browser can’t show the 3D view. Everything else still works.'
+        }}
+      </p>
+    }
+
+    <div class="tools">
+      @if (panel() === 'done' && !studioFailed()) {
+        <div class="modes" role="group" aria-label="View">
+          @for (v of views; track v.value) {
+            <button
+              type="button"
+              [attr.aria-pressed]="view() === v.value"
+              (click)="setView(v.value)"
+            >
+              {{ v.label }}
             </button>
-          </div>
-          <p class="viewer-hint">Drag to rotate · scroll to zoom</p>
-          @if (feedbackOn()) {
-            <button type="button" class="viewer-feedback" aria-label="Send feedback on this model" (click)="openFeedback()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3v-3H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-              <span class="viewer-feedback-text">Feedback</span>
-            </button>
           }
-        </section>
-
-        <section class="result-bar">
-          <div>
-            <h2>{{ baseName() }}</h2>
-            <p class="meta">GLB · {{ formatBytes(d.size) }} · made in {{ formatTime(d.seconds) }}</p>
-          </div>
-          <div class="result-actions">
-            <button class="btn quiet" (click)="reset()">New photo</button>
-            <a class="btn primary" [href]="d.modelUrl" [attr.download]="baseName() + '.glb'">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
-              Download GLB
-            </a>
-          </div>
-        </section>
-        <p class="footnote mono">GLB · opens in Blender, Unity, Unreal, Windows 3D Viewer and most 3D tools</p>
-      }
-    }
-  }
-</main>
-
-<ng-template #workspace>
-  @let p = phase();
-  <section class="stage split">
-    <figure class="print" [class.scanning]="busy() && !viewsUrl()">
-      @if (viewsUrl(); as views) {
-        <img class="views" [src]="views" alt="Six generated views of your object" />
-        <span class="print-tag mono">6 synthesized views</span>
-      } @else if (preview(); as src) {
-        <img [src]="src" alt="Your photo" class="vf-img" />
-        <span class="print-tag mono">{{ busy() ? 'Input · analyzing' : 'Input' }}</span>
-      } @else {
-        <div class="print-empty">Resumed job</div>
-      }
-      @if (busy()) { <span class="scanline" aria-hidden="true"></span> }
-      @if (file(); as f) {
-        <figcaption><span class="name">{{ f.name }}</span><span>{{ formatBytes(f.size) }}</span></figcaption>
-      }
-    </figure>
-
-    <div class="panel">
-      @if (view() === 'ready') {
-        <h2 class="panel-title">Reconstruction settings</h2>
-
-        <label class="option">
-          <span class="option-text">
-            <span class="option-name">Remove background</span>
-            <span class="option-note">Leave on unless the photo is already cut out.</span>
-          </span>
-          <span class="switch">
-            <input type="checkbox" [checked]="removeBg()" (change)="removeBg.set($any($event.target).checked)" />
-            <span class="track"></span>
-          </span>
-        </label>
-
-        <div class="option stacked">
-          <span class="option-name" id="engine-label">Reconstruction</span>
-          <div class="segmented" role="radiogroup" aria-labelledby="engine-label">
-            @for (e of engines; track e.value) {
-              <button type="button" role="radio" [attr.aria-checked]="engine() === e.value"
-                [class.on]="engine() === e.value" (click)="engine.set(e.value)">{{ e.label }}</button>
-            }
-          </div>
-          <span class="option-note">{{ engineInfo().note }}</span>
         </div>
-
-        @if (engine() === 'neus') {
-        <div class="option stacked">
-          <span class="option-name" id="detail-label">Detail</span>
-          <div class="segmented" role="radiogroup" aria-labelledby="detail-label">
-            @for (r of resolutions; track r.value) {
-              <button type="button" role="radio" [attr.aria-checked]="resolution() === r.value"
-                [class.on]="resolution() === r.value" (click)="resolution.set(r.value)">{{ r.label }}</button>
-            }
-          </div>
-          <span class="option-note">{{ resolutionNote() }}</span>
-        </div>
+      }
+      <div class="papers" role="group" aria-label="Backdrop">
+        @for (p of papers; track p.name) {
+          <button
+            type="button"
+            [attr.data-paper]="p.name"
+            [attr.aria-pressed]="paper() === p.name"
+            [attr.aria-label]="p.label"
+            [title]="p.label"
+            (click)="setPaper(p.name)"
+          ></button>
         }
-
-        @if (p.kind === 'error') {
-          <p class="banner" role="alert">{{ p.message }}</p>
-        }
-
-        <div class="panel-actions">
-          <button class="btn primary wide" (click)="generate()">
-            {{ p.kind === 'error' ? 'Try again' : 'Generate 3D model' }}
+      </div>
+      @if (panel() === 'done') {
+        @if (!studioFailed()) {
+          <button
+            type="button"
+            class="tool"
+            [attr.aria-pressed]="spin()"
+            (click)="spin.set(!spin())"
+          >
+            Spin
           </button>
-          <p class="eta">{{ engineInfo().eta }}</p>
-          <button class="btn link" (click)="browse()">Use a different photo</button>
-        </div>
-      } @else {
-        <p class="eyebrow">Step {{ stepIndex() + 1 }} of {{ steps().length }}</p>
-        <h2 class="panel-title working">{{ statusText() }}<span class="ellipsis" aria-hidden="true"></span></h2>
-
-        <ol class="segments" aria-label="Pipeline">
-          @for (s of steps(); track s.key; let i = $index) {
-            <li [class.done]="i < stepIndex()" [class.current]="i === stepIndex()" [title]="s.label"></li>
-          }
-        </ol>
-        <div class="segments-legend">
-          <span>{{ currentStepLabel() }}</span>
-          <span class="mono">{{ percent() !== null ? percent() + '% · ' : '' }}{{ formatTime(elapsed()) }}</span>
-        </div>
-
-        <ol class="checklist">
-          @for (s of steps(); track s.key; let i = $index) {
-            <li [class.done]="i < stepIndex()" [class.current]="i === stepIndex()">
-              <span class="tick" aria-hidden="true">
-                @if (i < stepIndex()) {
-                  <svg viewBox="0 0 16 16"><path d="m4 8.5 2.5 2.5L12 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                }
-              </span>
-              {{ s.label }}
-              @if (i === stepIndex()) { <span class="now">in progress</span> }
-            </li>
-          }
-        </ol>
-
-        <p class="reassure">
-          Usually a few minutes. You can switch tabs; reloading this page won't lose the job.
-        </p>
-        <button class="btn link" (click)="cancelJob()">Stop waiting</button>
+        }
+        @if (feedbackOn()) {
+          <button type="button" class="tool feedback" (click)="openFeedback()">
+            Give feedback
+          </button>
+        }
       }
     </div>
   </section>
-</ng-template>
 
-<dialog #serverDialog class="server-dialog" aria-labelledby="server-dialog-title" (click)="$event.target === serverDialog ? closeServerDialog() : null">
+  <section #dock class="dock" tabindex="-1" aria-label="Make a model" [attr.data-panel]="panel()">
+    @switch (panel()) {
+      @case ('empty') {
+        <div>
+          <h1>Turn one photo into a 3D model</h1>
+          <p>Takes about a minute. You get a GLB file with colour.</p>
+        </div>
+        <div class="drop" (click)="browse()">
+          <div>
+            <b>{{ dragging() ? 'Let go to use this photo' : 'Drop a photo anywhere' }}</b>
+            <span>JPG, PNG or WebP, up to 10 MB</span>
+          </div>
+          <button type="button" class="go" (click)="$event.stopPropagation(); browse()">
+            Choose a photo
+          </button>
+        </div>
+      }
+
+      @case ('offline') {
+        <div>
+          <h1>Connect a GPU to start</h1>
+          <p>
+            Tessel runs on a graphics card you start yourself. Kaggle and Colab lend you one for
+            free.
+            <a href="#gpu" (click)="jumpTo($event, 'gpu')">Show me how</a>
+          </p>
+        </div>
+        <form class="link-form" (submit)="connectServer($event)">
+          <label for="gpu-link">Link from your notebook</label>
+          <div>
+            <input
+              id="gpu-link"
+              type="text"
+              name="apiUrl"
+              inputmode="url"
+              autocomplete="url"
+              spellcheck="false"
+              placeholder="https://example.trycloudflare.com"
+              [value]="serverDraft()"
+              (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')"
+            />
+            <button type="submit" class="go" [disabled]="serverTest() === 'testing'">
+              {{ serverTest() === 'testing' ? 'Connecting…' : 'Connect' }}
+            </button>
+          </div>
+          <p class="link-status" aria-live="polite" [attr.data-state]="serverTest()">
+            {{ linkStatus() }}
+          </p>
+        </form>
+      }
+
+      @case ('ready') {
+        <div class="file">
+          @if (preview(); as src) {
+            <img class="thumb" [src]="src" alt="Your photo" />
+          }
+          <div>
+            <b>{{ file()?.name }}</b>
+            <small>{{ formatBytes(file()?.size ?? 0) }}</small>
+            <div>
+              <button type="button" class="text-button" (click)="browse()">Replace</button>
+              <button type="button" class="text-button" (click)="reset()">Remove</button>
+            </div>
+          </div>
+        </div>
+        <div class="options">
+          <fieldset>
+            <legend>Method</legend>
+            <div class="choice">
+              @for (e of engines; track e.value) {
+                <label
+                  ><input
+                    type="radio"
+                    name="engine"
+                    [value]="e.value"
+                    [checked]="engine() === e.value"
+                    (change)="engine.set(e.value)"
+                  />
+                  <span
+                    >{{ e.label }}<small>{{ e.time }}</small></span
+                  ></label
+                >
+              }
+            </div>
+          </fieldset>
+          @if (engine() === 'neus') {
+            <fieldset>
+              <legend>Detail</legend>
+              <div class="choice single">
+                @for (r of resolutions; track r.value) {
+                  <label
+                    ><input
+                      type="radio"
+                      name="resolution"
+                      [value]="r.value"
+                      [checked]="resolution() === r.value"
+                      (change)="resolution.set(r.value)"
+                    />
+                    <span>{{ r.label }}</span></label
+                  >
+                }
+              </div>
+            </fieldset>
+          }
+          <label class="toggle">
+            <span>Remove background</span>
+            <span class="switch">
+              <input
+                type="checkbox"
+                role="switch"
+                [checked]="removeBg()"
+                (change)="removeBg.set($any($event.target).checked)"
+              />
+              <span class="track"></span>
+            </span>
+          </label>
+        </div>
+        <button type="button" class="go" (click)="generate()">Make the model</button>
+      }
+
+      @case ('working') {
+        <div class="now">
+          <b>{{ statusText() }}</b>
+          <span
+            ><time>{{ formatTime(elapsed()) }}</time> so far.
+            {{ currentJobId() ? 'Reloading is safe.' : '' }}</span
+          >
+        </div>
+        <ol class="steps" aria-label="Progress">
+          @for (s of steps(); track s.key; let i = $index) {
+            <li
+              [class.past]="i < stepIndex()"
+              [class.current]="i === stepIndex()"
+              [attr.aria-current]="i === stepIndex() ? 'step' : null"
+            >
+              {{ s.label }}
+            </li>
+          }
+        </ol>
+        <button type="button" class="text-button" (click)="cancelJob()">Stop waiting</button>
+      }
+
+      @case ('done') {
+        @let d = phase();
+        @if (d.kind === 'done') {
+          <div class="file">
+            @if (preview(); as src) {
+              <img class="thumb" [src]="src" alt="Your photo" />
+            }
+            <div>
+              <b>{{ baseName() }}</b>
+              <button type="button" class="text-button" (click)="reset()">New photo</button>
+            </div>
+          </div>
+          <div class="stats">
+            @if (triangles(); as t) {
+              <div>
+                <b>{{ formatCount(t) }}</b>triangles
+              </div>
+            }
+            <div>
+              <b>{{ formatBytes(d.size) }}</b>GLB file
+            </div>
+            <div>
+              <b>{{ formatTime(d.seconds) }}</b>to make
+            </div>
+          </div>
+          <a class="go" [href]="d.modelUrl" [attr.download]="baseName() + '.glb'">Download GLB</a>
+        }
+      }
+
+      @case ('error') {
+        @let e = phase();
+        @if (e.kind === 'error') {
+          <div class="file problem">
+            @if (preview(); as src) {
+              <img class="thumb" [src]="src" alt="Your photo" />
+            }
+            <div role="alert">
+              <h1>{{ e.problem.title }}</h1>
+              <p>{{ e.problem.detail }}</p>
+            </div>
+          </div>
+          <div class="actions">
+            @if (e.problem.connection) {
+              <button type="button" class="text-button" (click)="openServerDialog()">
+                Change GPU link
+              </button>
+            } @else if (canRetry()) {
+              <button type="button" class="text-button" (click)="browse()">
+                Use another photo
+              </button>
+            }
+            @if (canRetry()) {
+              <button type="button" class="text-button" (click)="dismissError()">
+                Change settings
+              </button>
+              <button type="button" class="go" (click)="generate()">Try again</button>
+            } @else {
+              @if (file()) {
+                <button type="button" class="text-button" (click)="dismissError()">Back</button>
+              }
+              <button type="button" class="go" (click)="browse()">Choose a photo</button>
+            }
+          </div>
+        }
+      }
+    }
+  </section>
+</div>
+
+<main>
+  <app-page-sections [attr.data-paper]="paper()" />
+</main>
+
+<dialog
+  #serverDialog
+  class="dialog"
+  aria-labelledby="server-dialog-title"
+  (click)="$event.target === serverDialog ? closeServerDialog() : null"
+>
   <form (submit)="connectServer($event)">
-    <h2 id="server-dialog-title">Generation server</h2>
+    <h2 id="server-dialog-title">GPU connection</h2>
     <p class="dialog-note">
-      Tessel sends your photo to a backend running the reconstruction on a GPU. Paste the link your
-      Colab or Kaggle notebook printed (it ends in <span class="mono">trycloudflare.com</span>), or
-      any URL where the backend runs.
+      Tessel sends your photo to a GPU running the model. Paste the link your Colab or Kaggle
+      notebook printed (it ends in trycloudflare.com), or any address where the backend runs.
     </p>
 
     <label class="field">
-      <span class="option-name">Server URL</span>
-      <input type="text" name="apiUrl" inputmode="url" autocomplete="url" spellcheck="false"
+      <span class="option-name">Link</span>
+      <input
+        type="text"
+        name="apiUrl"
+        inputmode="url"
+        autocomplete="url"
+        spellcheck="false"
         placeholder="https://example.trycloudflare.com"
-        [value]="serverDraft()" (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')" />
+        [value]="serverDraft()"
+        (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')"
+      />
     </label>
 
-    <p class="dialog-status mono" aria-live="polite" [attr.data-state]="serverTest()">
-      @switch (serverTest()) {
-        @case ('testing') { Checking the server… }
-        @case ('ok') { Connected. }
-        @case ('fail') { No answer from that URL. It may still be starting, or not allow this site (CORS). }
-        @case ('invalid') { That doesn't look like a web address. }
-        @default { Now using: {{ apiUrl() ?? '…' }}{{ apiSource() === 'default' ? ' (default)' : '' }} }
-      }
+    <p class="dialog-status" aria-live="polite" [attr.data-state]="serverTest()">
+      {{
+        linkStatus() ||
+          'Now using ' + (apiUrl() ?? '…') + (apiSource() === 'default' ? ' (default)' : '')
+      }}
     </p>
 
     <div class="dialog-actions">
       @if (apiSource() === 'custom') {
-        <button type="button" class="btn link" (click)="useDefaultServer()">Use the default</button>
+        <button type="button" class="text-button" (click)="useDefaultServer()">
+          Use the default
+        </button>
       }
       <span class="spacer"></span>
       <button type="button" class="btn quiet" (click)="closeServerDialog()">Cancel</button>
       @if (serverTest() === 'fail') {
         <button type="button" class="btn quiet" (click)="saveServerAnyway()">Use anyway</button>
       }
-      <button type="submit" class="btn primary" [disabled]="serverTest() === 'testing'">Connect</button>
+      <button type="submit" class="btn primary" [disabled]="serverTest() === 'testing'">
+        Connect
+      </button>
     </div>
     <p class="dialog-foot">
-      Tip: share <span class="mono">?api=&lt;server URL&gt;</span> at the end of this page's address and
-      visitors connect automatically.
+      To share your GPU, add <b>?api=</b> and your link to the end of this page’s address. Visitors
+      connect automatically.
     </p>
   </form>
 </dialog>
