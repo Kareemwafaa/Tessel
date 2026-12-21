@@ -7,7 +7,7 @@ import { EMAIL_MAX, FeedbackService, MESSAGE_MAX } from './feedback.service';
   template: `
     <dialog
       #dialog
-      class="server-dialog feedback-dialog"
+      class="dialog feedback-dialog"
       aria-labelledby="feedback-title"
       (click)="$event.target === dialog ? close() : null"
       (close)="onClosed()"
@@ -62,7 +62,7 @@ import { EMAIL_MAX, FeedbackService, MESSAGE_MAX } from './feedback.service';
                   </svg>
                 </button>
               }
-              <span class="rating-label mono">{{ ratingLabel() }}</span>
+              <span class="rating-label">{{ ratingLabel() }}</span>
             </div>
           </fieldset>
 
