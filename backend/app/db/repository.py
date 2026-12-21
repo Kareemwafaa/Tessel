@@ -111,6 +111,7 @@ class JobRepository:
                     worker_id=worker_id,
                     stage="starting",
                     progress=0.0,
+                    views_key=None,  # a retry draws its own views
                     started_at=utcnow(),
                     updated_at=utcnow(),
                 )

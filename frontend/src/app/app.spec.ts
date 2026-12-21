@@ -69,6 +69,7 @@ describe('App', () => {
     await start(false);
     expect(text()).toContain('Connect a GPU to start');
     expect(el.querySelector('.link-form input')).toBeTruthy();
+    expect(button('Run on Kaggle').getAttribute('href')).toContain('kaggle.com');
   });
 
   it('shows settings once a photo is chosen, and Detail only for NeuS', async () => {
@@ -113,6 +114,21 @@ describe('App', () => {
     await settle(fixture);
     expect(text()).toContain('2 KB');
     expect(button('Download GLB').getAttribute('download')).toBe('mug.glb');
+  });
+
+  it('keeps showing the six views while the finished file downloads', async () => {
+    await start();
+    vi.spyOn(api, 'createJob').mockResolvedValue('j1');
+    vi.spyOn(api, 'getJob').mockResolvedValue({
+      status: 'succeeded',
+      viewsUrl: 'http://gpu/views',
+    } as Awaited<ReturnType<ApiService['getJob']>>);
+    vi.spyOn(api, 'fetchResult').mockReturnValue(new Promise(() => undefined));
+    await choose(photo());
+    button('Make the model').click();
+    await settle(fixture);
+    expect(text()).toContain('Saving the file');
+    expect(el.querySelector('canvas')?.getAttribute('aria-label')).toContain('six generated views');
   });
 
   it('keeps the photo and offers the GPU link when the server drops', async () => {

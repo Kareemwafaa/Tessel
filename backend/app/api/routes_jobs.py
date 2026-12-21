@@ -121,8 +121,10 @@ async def get_job(job_id: str, p: Principal = Depends(principal), c: Container =
     return JobOut.from_job(await visible_job(job_id, p, c))
 
 
-def _stream_file(c: Container, key: str, media_type: str, filename: Optional[str] = None) -> StreamingResponse:
-    headers = {"Cache-Control": "private, max-age=3600"}
+def _stream_file(
+    c: Container, key: str, media_type: str, filename: Optional[str] = None, final: bool = True
+) -> StreamingResponse:
+    headers = {"Cache-Control": "private, max-age=3600" if final else "no-store"}
     if filename:
         headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return StreamingResponse(c.storage.iter_chunks(key), media_type=media_type, headers=headers)
@@ -157,7 +159,8 @@ async def get_views(job_id: str, p: Principal = Depends(principal), c: Container
     job = await visible_job(job_id, p, c)
     if not job.views_key or await c.storage.size(job.views_key) is None:
         raise AppError(404, "not_ready", "No views for this job yet.")
-    return _stream_file(c, job.views_key, "image/png")
+    # Before the job ends, a retry can still replace the views under the same URL.
+    return _stream_file(c, job.views_key, "image/png", final=job.status == "succeeded")
 
 
 def _sse(event: str, data: dict) -> str:

@@ -11,7 +11,7 @@ export const LINKS = {
   local: `${REPO}#run-it`,
 };
 
-/** Everything below the tool: how it works, what to expect, the benchmark and where to run it. */
+/** Everything below the tool: how it works, the benchmark and where to run it. */
 @Component({
   selector: 'app-page-sections',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,24 +55,6 @@ export const LINKS = {
       </ol>
     </section>
 
-    <section class="expect" id="expect">
-      <h2>What to expect</h2>
-      <p class="lead">
-        These four came out of Tessel, good and bad. One solid object on a plain background gives
-        you the best chance.
-      </p>
-      <div class="shots">
-        @for (r of results; track r.image) {
-          <figure>
-            <img [src]="'studio/' + r.image" [alt]="r.alt" loading="lazy" />
-            <figcaption>
-              <b>{{ r.title }}</b>{{ r.note }}
-            </figcaption>
-          </figure>
-        }
-      </div>
-    </section>
-
     <section class="run">
       <div>
         <h2>Two ways to build the mesh</h2>
@@ -103,20 +85,26 @@ export const LINKS = {
         </table>
         <p class="fine">
           Drawing the six views adds about 51 seconds to either. Measured on a free Kaggle T4.
-          <a [href]="links.benchmark">Read the full benchmark</a>
+          <a [href]="links.benchmark" target="_blank" rel="noopener">Read the full benchmark</a>
         </p>
       </div>
       <div id="gpu">
         <h2>Bring your own GPU</h2>
         <p>
           Tessel is free and open source, and it runs on a graphics card you start yourself. The
-          notebook takes a few minutes to set up, then gives you a link to paste here.
+          notebook takes 10 to 15 minutes the first time, then gives you a link to paste here.
         </p>
         <ul>
-          <li><a [href]="links.kaggle">Run it on Kaggle</a><span>Free</span></li>
-          <li><a [href]="links.colab">Run it on Google Colab</a><span>Free</span></li>
           <li>
-            <a [href]="links.local">Run it on your own computer</a
+            <a [href]="links.kaggle" target="_blank" rel="noopener">Run it on Kaggle</a
+            ><span>Free</span>
+          </li>
+          <li>
+            <a [href]="links.colab" target="_blank" rel="noopener">Run it on Google Colab</a
+            ><span>Free</span>
+          </li>
+          <li>
+            <a [href]="links.local" target="_blank" rel="noopener">Run it on your own computer</a
             ><span>NVIDIA, 12 GB or more</span>
           </li>
         </ul>
@@ -126,30 +114,4 @@ export const LINKS = {
 })
 export class PageSections {
   protected readonly links = LINKS;
-  protected readonly results = [
-    {
-      image: 'result-sofa.webp',
-      alt: 'Red sofa',
-      title: 'Furniture comes out clean',
-      note: 'Thin legs included.',
-    },
-    {
-      image: 'result-busy.webp',
-      alt: 'Dark corner sofa',
-      title: 'Busy rooms mostly work',
-      note: 'A few bits of a plant stuck to this one.',
-    },
-    {
-      image: 'result-mug.webp',
-      alt: 'Grey mug',
-      title: 'Glossy things can turn blotchy',
-      note: 'This mug was plain black in the photo.',
-    },
-    {
-      image: 'result-glass.webp',
-      alt: 'Two floating white rings',
-      title: 'Glass doesn’t work yet',
-      note: 'This was a drinking glass.',
-    },
-  ];
 }

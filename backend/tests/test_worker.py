@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 import uuid
 
@@ -45,6 +47,30 @@ class SlowBackend(MockBackend):
 class CrashBackend(MockBackend):
     def generate(self, image, options, out_dir, progress):
         raise RuntimeError("CUDA error: an illegal memory access was encountered")
+
+
+class PausingBackend(MockBackend):
+    """Draws the views, then waits for `resume` before building the mesh. The
+    first `failures` attempts fail after drawing them."""
+
+    def __init__(self, failures: int = 0) -> None:
+        self.failures = failures
+        self.calls = 0
+        self.resume = threading.Event()
+
+    def generate(self, image, options, out_dir, progress):
+        self.calls += 1
+        if self.calls <= self.failures:
+            image.convert("RGB").save(out_dir / "views.png")
+            progress(0.5, "segmenting_views")
+            raise TransientJobError("storage blip", code="transient")
+        if self.failures:
+            progress(0.1, "multiview")
+            self.resume.wait(10)
+        image.convert("RGB").save(out_dir / "views.png")
+        progress(0.5, "segmenting_views")
+        self.resume.wait(10)
+        super().generate(image, options, out_dir, progress)
 
 
 def container(client):
@@ -100,6 +126,87 @@ def test_progress_is_visible_while_running(tmp_path):
             running = client.get(f"/v1/jobs/{job_id}").json()
         assert running["stage"] in ("reconstructing", "segmenting") and running["progress"] > 0
         assert wait_for(client, job_id)["status"] == "succeeded"
+
+
+def poll(client, job_id, ready, timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        body = client.get(f"/v1/jobs/{job_id}").json()
+        if ready(body):
+            return body
+        time.sleep(0.03)
+    raise AssertionError(f"never got there: {body}")
+
+
+def test_views_are_available_while_the_mesh_is_being_built(tmp_path):
+    backend = PausingBackend()
+    with client_for(make_settings(tmp_path), backend=backend) as client:
+        job_id = submit(client).json()["job_id"]
+        try:
+            body = poll(client, job_id, lambda b: b["views_url"])
+            assert body["status"] == "running" and body["result_url"] is None
+            views = client.get(body["views_url"])
+            assert views.status_code == 200 and views.content.startswith(b"\x89PNG")
+            assert views.headers["cache-control"] == "no-store"  # a retry draws new ones
+        finally:
+            backend.resume.set()
+        done = wait_for(client, job_id)
+        assert done["status"] == "succeeded" and done["views_url"]
+        assert "max-age" in client.get(done["views_url"]).headers["cache-control"]
+
+
+def test_a_retry_does_not_show_the_failed_attempts_views(tmp_path):
+    backend = PausingBackend(failures=1)
+    with client_for(make_settings(tmp_path), backend=backend) as client:
+        job_id = submit(client).json()["job_id"]
+        try:
+            body = poll(client, job_id, lambda b: b["attempts"] == 2 and b["stage"] == "multiview")
+            assert body["views_url"] is None
+        finally:
+            backend.resume.set()
+        assert wait_for(client, job_id)["status"] == "succeeded"
+
+
+def test_a_slow_progress_write_cannot_overwrite_a_newer_one(tmp_path, monkeypatch):
+    backend = PausingBackend()
+    with client_for(make_settings(tmp_path), backend=backend) as client:
+        jobs = container(client).jobs
+        set_progress, written = jobs.set_progress, []
+
+        async def slow_at_first(job_id, progress, stage):
+            if stage == "segmenting":
+                await asyncio.sleep(0.2)
+            await set_progress(job_id, progress, stage)
+            written.append(stage)
+
+        monkeypatch.setattr(jobs, "set_progress", slow_at_first)
+        job_id = submit(client).json()["job_id"]
+        try:
+            deadline = time.time() + 5
+            while len(written) < 3 and time.time() < deadline:
+                time.sleep(0.03)
+            assert written == ["segmenting", "segmenting", "segmenting_views"]
+            assert client.get(f"/v1/jobs/{job_id}").json()["stage"] == "segmenting_views"
+        finally:
+            backend.resume.set()
+        wait_for(client, job_id)
+
+
+def test_a_failed_early_views_upload_does_not_fail_the_job(tmp_path, monkeypatch):
+    with client_for(make_settings(tmp_path)) as client:
+        storage = container(client).storage
+        put_file, failed = storage.put_file, []
+
+        async def flaky(key, path, content_type):
+            if key.endswith("views.png") and not failed:
+                failed.append(key)
+                raise OSError("storage blip")
+            await put_file(key, path, content_type)
+
+        monkeypatch.setattr(storage, "put_file", flaky)
+        done = wait_for(client, submit(client).json()["job_id"])
+        assert failed and done["status"] == "succeeded" and done["attempts"] == 1
+        assert client.get(done["views_url"]).status_code == 200
 
 
 def test_duplicate_messages_do_not_rerun_jobs(tmp_path):

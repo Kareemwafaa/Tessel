@@ -54,7 +54,8 @@ class MeshBackend(Protocol):
         progress: ProgressFn,
     ) -> None:
         """Turn one segmented RGBA image into `out_dir/result.glb`.
-        May also write `out_dir/views.png` (intermediate views, for display)."""
+        May also write `out_dir/views.png` (intermediate views, for display); it is
+        published at the first `progress` call after it is written."""
 
 
 def resolve_device(device: str) -> str:
