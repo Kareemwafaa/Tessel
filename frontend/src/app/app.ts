@@ -40,7 +40,7 @@ type Phase =
       stage: string | null;
       viewsUrl: string | null;
     }
-  | { kind: 'fetching'; jobId: string }
+  | { kind: 'fetching'; jobId: string; viewsUrl: string | null }
   | { kind: 'done'; jobId: string; modelUrl: string; size: number; seconds: number }
   | { kind: 'error'; problem: Problem; jobId?: string };
 
@@ -235,7 +235,7 @@ export class App implements OnInit, OnDestroy {
   });
   protected readonly viewsUrl = computed(() => {
     const p = this.phase();
-    return p.kind === 'processing' ? p.viewsUrl : null;
+    return p.kind === 'processing' || p.kind === 'fetching' ? p.viewsUrl : null;
   });
   /** Index into steps() of the step currently running. */
   protected readonly stepIndex = computed(() =>
@@ -553,7 +553,7 @@ export class App implements OnInit, OnDestroy {
         if (job.status === 'succeeded') {
           // Fetch the .glb once and reuse it for both the viewer and the download
           // link (an <a download> pointing at another origin is ignored by browsers).
-          this.setPhase({ kind: 'fetching', jobId });
+          this.setPhase({ kind: 'fetching', jobId, viewsUrl: job.viewsUrl });
           const glb = await this.api.fetchResult(job, signal);
           this.setPhase({
             kind: 'done',

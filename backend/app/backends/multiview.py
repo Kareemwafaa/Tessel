@@ -102,13 +102,21 @@ class MultiViewBackend:
 
     # --- the job, in steps (the benchmark calls the steps one by one) -----------------
     def make_views(
-        self, image: Image.Image, options: GenerateOptions, progress: ProgressFn | None = None
+        self,
+        image: Image.Image,
+        options: GenerateOptions,
+        progress: ProgressFn | None = None,
+        grid_path: Path | None = None,
     ) -> tuple[list[Image.Image], np.ndarray, np.ndarray]:
         """Zero123++ views of the segmented input, and a silhouette mask per view.
+        The views are saved to `grid_path` as soon as they exist, so they can be
+        shown while the rest runs.
         Returns (views, (6, H, W, 3) float views in [0, 1], (6, H, W) masks)."""
         progress = progress or _no_progress
         progress(_MV[0], "multiview")
         views = self.generator.generate(image, steps=options.diffusion_steps, seed=options.seed)
+        if grid_path is not None:
+            multiview.make_grid(views).save(grid_path)
         if self.low_vram:
             self.generator.offload()
         progress(_MV[1], "segmenting_views")
@@ -154,8 +162,7 @@ class MultiViewBackend:
         if method not in RECONSTRUCTORS:
             raise ValueError(f"Unknown reconstructor {method!r}")
         t0 = time.monotonic()
-        views, view_arr, mask_arr = self.make_views(image, options, progress)
-        multiview.make_grid(views).save(out_dir / "views.png")
+        _, view_arr, mask_arr = self.make_views(image, options, progress, out_dir / "views.png")
         t1 = time.monotonic()
 
         mesh, colors = self.reconstruct_views(view_arr, mask_arr, options, progress)

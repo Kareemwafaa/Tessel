@@ -327,6 +327,9 @@ Interactive docs are served at `/docs`. The full route list is in
 }
 ```
 
+`views_url` appears as soon as the six views are drawn, while the mesh is still being
+built; `result_url` appears at the end.
+
 `status` is `queued`, `running`, `succeeded` or `failed`. `stage` is
 `segmenting`, `multiview`, `segmenting_views`, `reconstructing`, `meshing`,
 then `done`. A failed job has a stable `error_code` (for example

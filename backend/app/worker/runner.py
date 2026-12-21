@@ -5,7 +5,8 @@ Per message:
   2. Guarded transition to `running`, attempts += 1. Lost the race -> skip.
   3. Run the pipeline in a thread while an asyncio task renews the lease.
      Progress ticks update the row (throttled) and publish events; each tick
-     also checks the job's deadline (cooperative timeout).
+     also checks the job's deadline (cooperative timeout). The generated views
+     are uploaded as soon as they are drawn, so clients can show them early.
   4. Upload outputs, mark `succeeded`, ack.
   5. On failure, classify: permanent -> `failed`, ack. Transient with attempts
      left -> back to `queued`, retry with exponential backoff. Out of attempts
@@ -24,6 +25,7 @@ import socket
 import tempfile
 import time
 import uuid
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Optional
 
@@ -197,7 +199,20 @@ class Worker:
             except Exception:  # progress is best effort; never fail the job over it
                 log.warning("progress_report_failed", exc_info=True)
 
+        views_key = f"jobs/{job_id}/{VIEWS_FILE}"
+        early_views: Optional[Future[bool]] = None
+
+        async def publish_views(path: Path) -> bool:
+            """Makes the views available while the mesh is still being built."""
+            try:
+                await self.c.storage.put_file(views_key, path, "image/png")
+                return await self.c.jobs.set_outputs(uuid.UUID(job_id), views_key=views_key)
+            except Exception:  # only a preview; uploaded again with the mesh
+                log.warning("early_views_upload_failed", exc_info=True)
+                return False
+
         def on_progress(value: float, stage: Optional[str] = None) -> None:
+            nonlocal early_views
             # Runs in the pipeline thread.
             if time.monotonic() > deadline:
                 raise JobTimeout(f"Job exceeded {self.s.job_timeout_s:.0f}s")
@@ -211,6 +226,9 @@ class Worker:
                 stage_spans.enter(stage)
             state["progress"] = max(state["progress"], min(float(value), 0.99))
             asyncio.run_coroutine_threadsafe(report(state["progress"], state["stage"], stage_changed), loop)
+            # Backends write the views before the next progress tick, so the file is complete here.
+            if early_views is None and (work / VIEWS_FILE).is_file():
+                early_views = asyncio.run_coroutine_threadsafe(publish_views(work / VIEWS_FILE), loop)
 
         with tempfile.TemporaryDirectory(prefix=f"job-{job_id[:8]}-") as tmp:
             work = Path(tmp)
@@ -227,17 +245,18 @@ class Worker:
                 raise JobTimeout(f"Job exceeded {backstop:.0f}s and stopped reporting progress") from exc
             finally:
                 stage_spans.close()
+                # Must end before the folder is deleted and before a retry can start.
+                views_done = early_views is not None and await asyncio.wrap_future(early_views)
             if state["stage"]:
                 metrics.STAGE_DURATION.labels(stage=state["stage"]).observe(time.monotonic() - state["stage_started"])
             prefix = f"jobs/{job_id}"
             result_key = f"{prefix}/{RESULT_FILE}"
-            views_key = None
+            has_views = (work / VIEWS_FILE).is_file()
             with span("storage.upload", prefix=prefix):
                 await self.c.storage.put_file(result_key, work / RESULT_FILE, "model/gltf-binary")
-                if (work / VIEWS_FILE).is_file():
-                    views_key = f"{prefix}/{VIEWS_FILE}"
+                if has_views and not views_done:
                     await self.c.storage.put_file(views_key, work / VIEWS_FILE, "image/png")
-            return result_key, views_key
+            return result_key, views_key if has_views else None
 
     async def _on_failure(
         self, msg: Message, job_id: uuid.UUID, attempt: int, max_attempts: int, exc: Exception
