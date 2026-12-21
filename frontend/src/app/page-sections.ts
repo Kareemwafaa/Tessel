@@ -85,7 +85,7 @@ export const LINKS = {
         </table>
         <p class="fine">
           Drawing the six views adds about 51 seconds to either. Measured on a free Kaggle T4.
-          <a [href]="links.benchmark">Read the full benchmark</a>
+          <a [href]="links.benchmark" target="_blank" rel="noopener">Read the full benchmark</a>
         </p>
       </div>
       <div id="gpu">
