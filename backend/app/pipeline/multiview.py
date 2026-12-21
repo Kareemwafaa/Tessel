@@ -19,9 +19,15 @@ white background (the background its reconstruction model was trained on).
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
+
+if TYPE_CHECKING:
+    import torch
 
 log = logging.getLogger(__name__)
 
@@ -87,16 +93,93 @@ class Zero123PlusGenerator:
 
     def generate(self, image: Image.Image, steps: int = 75, seed: int | None = None) -> list[Image.Image]:
         """`image` is the segmented, centred RGBA input. Returns six 320x320 RGB views."""
+        self._onload()
+        grid = self.pipe(self._condition(image), num_inference_steps=steps, generator=self._rng(seed)).images[0]
+        return split_grid(grid)
+
+    def redraw(
+        self,
+        image: Image.Image,
+        keep: np.ndarray,
+        guide: np.ndarray,
+        disputed: np.ndarray,
+        strength: float = 0.7,
+        steps: int = 40,
+        seed: int | None = None,
+    ) -> list[Image.Image]:
+        """Draw parts of the six views again and leave the rest as it is.
+
+        image: the photo, as for generate(). keep: (6, 320, 320, 3) current views in [0, 1].
+        guide: same shape, a rough picture of what belongs in the disputed areas.
+        disputed: (6, 40, 40) bool, the cells to draw again (one latent pixel each).
+        strength: how much noise the guide gets. 1 ignores it, 0 returns it unchanged.
+
+        This is SDEdit (Meng et al., 2022) inside the disputed cells: start from the noised
+        guide part-way down the noise schedule instead of from pure noise. Everywhere else it
+        is RePaint-style inpainting (Lugmayr et al., 2022): after every step the kept cells are
+        overwritten with the original latents at that step's noise level, so the model always
+        sees the right surroundings and the new parts grow to fit them."""
+        import torch
+        from diffusers.utils.torch_utils import randn_tensor
+
+        self._onload()
+        pipe = self.pipe
+        rng = self._rng(seed)
+        cells = np.repeat(np.repeat(disputed, 8, axis=1), 8, axis=2)[..., None]
+        kept_lat = self._encode(keep)
+        start_lat = self._encode(np.where(cells, guide, keep))
+        hold = ~torch.from_numpy(_tile(disputed[..., None])[..., 0].copy()).to(self.device)
+
+        def noise() -> torch.Tensor:
+            return randn_tensor(kept_lat.shape, generator=rng, device=kept_lat.device, dtype=kept_lat.dtype)
+
+        def hold_kept(step: int, timestep, latents: torch.Tensor) -> None:
+            sigma = pipe.scheduler.sigmas[step + 1].to(latents)
+            latents[..., hold] = (kept_lat + sigma * noise())[..., hold]
+
+        with _start_partway(pipe.scheduler, strength):
+            pipe.scheduler.set_timesteps(steps, device=self.device)
+            sigma = pipe.scheduler.init_noise_sigma.to(kept_lat)
+            grid = pipe(
+                self._condition(image),
+                num_inference_steps=steps,
+                generator=rng,
+                latents=start_lat / sigma + noise(),  # the pipeline multiplies by sigma
+                callback=hold_kept,
+            ).images[0]
+        # Kept pixels come back exactly, not through the VAE; the border is feathered.
+        soft = [
+            Image.fromarray((d * 255).astype(np.uint8)).resize((VIEW_SIZE, VIEW_SIZE), Image.BICUBIC) for d in disputed
+        ]
+        return [
+            Image.composite(new, Image.fromarray((k * 255 + 0.5).astype(np.uint8)), m)
+            for new, k, m in zip(split_grid(grid), keep, soft, strict=True)
+        ]
+
+    def _encode(self, views: np.ndarray) -> torch.Tensor:
+        """Views -> the latents the UNet works on: the inverse of what the pipeline does
+        to its output (its unscale_latents, VAE decode and unscale_image)."""
         import torch
 
+        vae = self.pipe.vae
+        x = torch.from_numpy(_tile(views).copy()).permute(2, 0, 1)[None].to(self.device, vae.dtype)
+        x = (x * 2 - 1) * 0.5 / 0.8
+        with torch.no_grad():
+            lat = vae.encode(x).latent_dist.mode() * vae.config.scaling_factor
+        return (lat - 0.22) * 0.75
+
+    def _onload(self) -> None:
         self.load()
-        assert self.pipe is not None
         if self._offloaded:
             self.pipe.to(self.device)
             self._offloaded = False
-        generator = None
-        if seed is not None:
-            generator = torch.Generator(device=self.device).manual_seed(seed)
+
+    def _rng(self, seed: int | None):
+        import torch
+
+        return None if seed is None else torch.Generator(device=self.device).manual_seed(seed)
+
+    def _condition(self, image: Image.Image) -> Image.Image:
         cond = image.convert("RGBA").resize((VIEW_SIZE, VIEW_SIZE), Image.LANCZOS)
         if self.unet == "instantmesh":
             # sudo-ai's pipeline composites an RGBA input onto gray, but InstantMesh's
@@ -104,8 +187,7 @@ class Zero123PlusGenerator:
             # (InstantMesh ships a copy of the pipeline with that one line changed).
             # Doing it here, an RGB image passes through the pipeline untouched.
             cond = composite_on(cond, (255, 255, 255))
-        grid = self.pipe(cond, num_inference_steps=steps, generator=generator).images[0]
-        return split_grid(grid)
+        return cond
 
     def offload(self) -> None:
         """Park the weights in CPU RAM so the reconstructor has the GPU to itself.
@@ -117,6 +199,31 @@ class Zero123PlusGenerator:
         self.pipe.to("cpu")
         self._offloaded = True
         torch.cuda.empty_cache()
+
+
+def _tile(views: np.ndarray) -> np.ndarray:
+    """(6, h, w, C) -> (3h, 2w, C), in the order of split_grid."""
+    return np.concatenate([np.concatenate(list(views[r * 2 : r * 2 + 2]), axis=1) for r in range(GRID_ROWS)], axis=0)
+
+
+@contextmanager
+def _start_partway(scheduler, strength: float) -> Iterator[None]:
+    """Make the scheduler skip its noisiest steps, so sampling can start from a noised picture.
+    Patched on the instance because Zero123++'s UNet wrapper keeps its own reference to the
+    scheduler (it noises the input photo to the same level at every step), and the two must agree."""
+    full = scheduler.set_timesteps
+
+    def set_timesteps(steps: int, device=None) -> None:
+        full(steps, device=device)
+        skip = min(steps - 1, round(steps * (1 - strength)))
+        scheduler.timesteps = scheduler.timesteps[skip:]
+        scheduler.sigmas = scheduler.sigmas[skip:]
+
+    scheduler.set_timesteps = set_timesteps
+    try:
+        yield
+    finally:
+        del scheduler.set_timesteps
 
 
 def composite_on(rgba: Image.Image, color: tuple[int, int, int]) -> Image.Image:

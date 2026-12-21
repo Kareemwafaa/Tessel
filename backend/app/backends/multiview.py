@@ -4,21 +4,31 @@ segmented image --(Zero123++)--> 6 views --(U^2-Net)--> 6 masks
     --> reconstruction, one of:
           instantmesh  feed-forward LRM + FlexiCubes, ~10 s (default)
           neus         per-object NeuS fit + marching cubes, minutes ("classic")
+          redraw       instantmesh, checked against the photo; the parts of the views it
+                       contradicts are drawn again ("Check and redraw", ~2 min)
     --> cleanup (floaters, holes, Taubin smoothing, quadric decimation)
-    --> texture baked from the 6 views --> .glb
+    --> texture baked from the 6 views (and, with redraw, from the photo) --> .glb
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
 
 from ..pipeline import cameras, multiview, postprocess, segmentation
-from .base import RECONSTRUCTORS, GenerateOptions, ProgressFn, resolve_device
+from .base import PHOTO_METHODS, RECONSTRUCTORS, GenerateOptions, ProgressFn, resolve_device
+
+if TYPE_CHECKING:
+    import trimesh
+
+    from ..pipeline.photo_check import PhotoCamera
+    from ..pipeline.redraw import Round
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +40,23 @@ _TEXTURE = 0.88
 
 # Taubin iterations when the request does not say. NeuS surfaces are noisier.
 _SMOOTHING = {"instantmesh": 5, "neus": 10}
+
+# "redraw": diffusion steps of a full schedule (a round runs only its last part), and how well the
+# mesh's outline must fit the photo's before the photo is painted on.
+_REDRAW_STEPS = 40
+_PAINT_MIN_IOU = 0.8
+
+
+@dataclass
+class Reconstruction:
+    """A cleaned mesh and what is needed to texture it."""
+
+    mesh: trimesh.Trimesh
+    colors: np.ndarray | None
+    views: np.ndarray  # the views it was built from (redraw changes them)
+    masks: np.ndarray
+    photo_camera: PhotoCamera | None = None  # set when the photo can be painted on
+    rounds: list[Round] = field(default_factory=list)  # redraw only, for the benchmark
 
 
 class MultiViewBackend:
@@ -136,6 +163,8 @@ class MultiViewBackend:
         method = options.reconstructor
         if method not in RECONSTRUCTORS:
             raise ValueError(f"Unknown reconstructor {method!r}")
+        if method in PHOTO_METHODS:
+            raise ValueError(f"{method!r} also needs the photo: call reconstruct()")
         if method == "instantmesh":
             verts, faces, colors = self._instantmesh(view_arr, mask_arr, progress)
         else:
@@ -147,6 +176,88 @@ class MultiViewBackend:
             faces,
             colors,
             postprocess.CleanupConfig(smooth_iterations=smooth, target_faces=options.target_faces),
+        )
+
+    def reconstruct(
+        self,
+        image: Image.Image,
+        view_arr: np.ndarray,
+        mask_arr: np.ndarray,
+        options: GenerateOptions,
+        progress: ProgressFn | None = None,
+    ) -> Reconstruction:
+        """reconstruct_views() for every method, including those that look at the photo."""
+        progress = progress or _no_progress
+        if options.reconstructor in PHOTO_METHODS:
+            return self._check_and_redraw(image, view_arr, mask_arr, options, progress)
+        mesh, colors = self.reconstruct_views(view_arr, mask_arr, options, progress)
+        return Reconstruction(mesh, colors, view_arr, mask_arr)
+
+    def _check_and_redraw(self, image, view_arr, mask_arr, options: GenerateOptions, progress) -> Reconstruction:
+        from ..pipeline import photo_check, redraw
+
+        base = replace(options, reconstructor="instantmesh")
+        if not photo_check.has_silhouette(image):
+            log.warning("redraw: the photo's background was not removed, so there is no outline to check against")
+            return Reconstruction(*self.reconstruct_views(view_arr, mask_arr, base, progress), view_arr, mask_arr)
+
+        def draw_again(keep, guide, disputed, strength, index):
+            views = self.generator.redraw(
+                image,
+                keep,
+                guide,
+                disputed,
+                strength=strength,
+                steps=min(_REDRAW_STEPS, options.diffusion_steps),
+                # A rejected round must not be drawn again identically.
+                seed=None if options.seed is None else options.seed + 1000 * index,
+            )
+            if self.low_vram:
+                self.generator.offload()
+            return multiview.views_to_arrays(views), np.stack([segmentation.view_mask(v) for v in views])
+
+        def round_progress(f: float) -> None:
+            progress(_RECON[0] + f * (_CLEAN - _RECON[0]), "redrawing")
+
+        progress(_RECON[0], "reconstructing")
+        result = redraw.check_and_redraw(
+            image,
+            view_arr,
+            mask_arr,
+            cameras.zero123pp_cameras(view_arr.shape[1]),
+            lambda v, m: self.reconstruct_views(v, m, base),
+            draw_again,
+            progress=round_progress,
+        )
+        best = result.best
+        log.info("redraw: using round %d of %d", best.index, len(result.rounds) - 1)
+        camera = best.fit.camera if best.fit.iou >= _PAINT_MIN_IOU else None
+        return Reconstruction(best.mesh, best.colors, best.views, best.masks, camera, result.rounds)
+
+    def texture(
+        self,
+        image: Image.Image,
+        recon: Reconstruction,
+        options: GenerateOptions,
+        albedo_scale: float | None = None,
+    ) -> trimesh.Trimesh:
+        """Bake the texture. `albedo_scale`: brightness relative to the photo (None = the default)."""
+        from ..pipeline.photo_paint import make_painter
+        from ..pipeline.texturing import ALBEDO_SCALE, bake_texture
+
+        verts, faces = np.asarray(recon.mesh.vertices), np.asarray(recon.mesh.faces)
+        return bake_texture(
+            verts,
+            faces,
+            recon.views,
+            cameras.zero123pp_cameras(recon.views.shape[1]),
+            masks=recon.masks,
+            vertex_colors=recon.colors,
+            resolution=options.texture_size,
+            reference=_object_pixels(image),
+            color_match=options.color_match,
+            albedo_scale=ALBEDO_SCALE if albedo_scale is None else albedo_scale,
+            repaint=make_painter(recon.photo_camera, verts, faces, image) if recon.photo_camera else None,
         )
 
     def generate(
@@ -165,26 +276,15 @@ class MultiViewBackend:
         _, view_arr, mask_arr = self.make_views(image, options, progress, out_dir / "views.png")
         t1 = time.monotonic()
 
-        mesh, colors = self.reconstruct_views(view_arr, mask_arr, options, progress)
+        recon = self.reconstruct(image, view_arr, mask_arr, options, progress)
+        mesh = recon.mesh
         t3 = time.monotonic()
 
         if options.texture:
-            from ..pipeline.texturing import bake_texture
-
             progress(_TEXTURE, "texturing")
-            mesh = bake_texture(
-                np.asarray(mesh.vertices),
-                np.asarray(mesh.faces),
-                view_arr,
-                cameras.zero123pp_cameras(view_arr.shape[1]),
-                masks=mask_arr,
-                vertex_colors=colors,
-                resolution=options.texture_size,
-                reference=_object_pixels(image),
-                color_match=options.color_match,
-            )
-        elif colors is not None:
-            mesh.visual.vertex_colors = colors
+            mesh = self.texture(image, recon, options)
+        elif recon.colors is not None:
+            mesh.visual.vertex_colors = recon.colors
         progress(0.97, "export")
         meshing.export_glb(mesh, out_dir / "result.glb")
         log.info(

@@ -226,6 +226,22 @@ YCbCr): luma mean and spread are matched, chroma is pulled towards the
 photo's and its spread can only shrink. This fixes exposure drift (a matte
 black mug came out light grey) and mutes leftover blotches.
 
+### Check and redraw (experimental)
+
+`reconstructor=redraw` runs InstantMesh in a loop (`app/pipeline/redraw.py`):
+
+| Step | Code | What it does |
+| --- | --- | --- |
+| Find the camera | `photo_check.fit_camera` | Coarse grid over the elevation and azimuth, then a pattern search over six camera parameters, comparing renders with the photo |
+| Find the errors | `photo_check.disputed_areas` | Marks 8 px cells of each view where the mesh and the view disagree, or where the photo contradicts the surface seen there (at most 60% of the object) |
+| Draw them again | `Zero123PlusGenerator.redraw` | Starts part-way down the noise schedule from a render of the mesh wearing the photo's colours; undisputed cells are reset to the original drawing after every step |
+| Decide | `redraw.check_and_redraw` | Reconstructs again, keeps the round only if it agrees better with the photo. Two rounds at most, round 0 is plain InstantMesh |
+| Paint | `photo_paint.make_painter` | Projects the photo onto the part it shows, faded out where the camera, the outline or the colours do not support it |
+
+If the photo's background was not removed there is no outline to compare, and the
+mode falls back to plain InstantMesh. Theory and trade-offs are in
+[ADR 0012](../docs/architecture/adr/0012-check-and-redraw.md).
+
 ### Why keep NeuS?
 
 It is the "classic" baseline: per-object optimisation, fully inspectable,
@@ -264,6 +280,10 @@ Not run yet, because this environment has no GPU and cannot reach Hugging Face:
 
 - **Zero123++ inference and the Modal deployment** have not been run. The code
   follows the authors' README and pipeline source (diffusers 0.20.2).
+- **GUESS: every number in Check and redraw** (noise strengths 0.7 and 0.5,
+  40-step schedule, thresholds, score weights, the two-minute estimate). The code
+  is tested on a CPU with stand-ins for the networks; it has not run with the real
+  weights, and nobody has measured yet whether it beats the default.
 - **GUESS: camera radius 4.0** (from InstantMesh). Zero123++ only states a
   "normalised object size". A wrong radius rescales the object; it does not
   distort it.
@@ -299,7 +319,7 @@ Interactive docs are served at `/docs`. The full route list is in
 | `foreground_ratio` | `0.85` | 0.5 to 1.0 | How much of the frame the object fills |
 | `mc_resolution` | `256` | 32 to 512 | Marching cubes grid (NeuS only). Higher means finer mesh |
 | `diffusion_steps` | `75` | 10 to 150 | Zero123++ denoising steps |
-| `reconstructor` | `instantmesh` | `instantmesh`, `neus` | Feed-forward model (fast) or the classic per-object fit |
+| `reconstructor` | `instantmesh` | `instantmesh`, `redraw`, `neus` | Feed-forward model (fast), the same checked against the photo and partly redrawn (experimental), or the classic per-object fit |
 | `recon_iters` | `2500` | 100 to 20000 | NeuS optimisation steps (NeuS only) |
 | `texture` | `true` | | Bake a texture from the views; `false` keeps vertex colours |
 | `texture_size` | `1024` | 256 to 2048 | Texture atlas size in pixels |

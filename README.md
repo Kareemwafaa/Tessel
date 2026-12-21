@@ -29,6 +29,7 @@ flowchart LR
     B --> C["Multi-view diffusion<br/>Zero123++ v1.2"]
     C -->|6 posed views| E{"Reconstruction"}
     E -->|default| F["InstantMesh<br/>sparse-view LRM + FlexiCubes"]
+    E -->|check and redraw| R["InstantMesh, compared with the photo;<br/>disputed areas drawn again"]
     E -->|classic| G["NeuS fit<br/>+ marching cubes"]
     F --> H["Cleanup<br/>holes, Taubin, QEM decimation"]
     G --> H
@@ -44,7 +45,7 @@ it into two well-posed halves:
 1. **Hallucinate, consistently.** Zero123++ (Shi et al., 2023) is Stable Diffusion fine-tuned to
    denoise six views of an object *on one canvas*. Self-attention spans the whole canvas, so the views
    agree with each other, and the cameras are fixed and known, so no pose estimation is needed.
-2. **Reconstruct.** Two interchangeable reconstructors turn the six posed views into a surface:
+2. **Reconstruct.** Three interchangeable modes turn the six posed views into a surface:
    - **InstantMesh (default, seconds).** A Large Reconstruction Model (Xu et al., 2024): a DINO
      ViT encodes each view together with its camera, a transformer decodes the tokens into a
      *triplane* (three axis-aligned feature planes, a factorised 3D feature volume), and small MLPs
@@ -57,6 +58,13 @@ it into two well-posed halves:
      `L = L_rgb + 0.5 · L_mask + 0.1 · L_eikonal`. Silhouette loss acts as a soft visual hull and
      the Eikonal term `(‖∇f‖ − 1)²` keeps `f` a true distance field. Marching cubes extracts the mesh.
      Kept as a selectable mode so the two approaches can be compared on the same views.
+   - **Check and redraw (experimental, about two minutes).** This project's own addition. The other
+     modes never look at the photo again once the views are drawn. This one finds the camera the
+     photo was taken from, compares the InstantMesh result with the photo and the six views, has
+     Zero123++ draw only the contradicted areas again, and keeps the new mesh only if it fits the
+     photo better. Then it paints the photo itself onto the side it shows. Not measured yet:
+     [`notebooks/tessel_head_to_head.ipynb`](notebooks/tessel_head_to_head.ipynb) compares it with
+     the default. The reasoning is in [ADR 0012](docs/architecture/adr/0012-check-and-redraw.md).
 3. **Clean up.** Floaters are removed, small holes closed, the surface Taubin-smoothed (a low-pass
    filter that does not shrink the object) and simplified with quadric error metrics to ~40k
    triangles, which keeps detail where the surface curves and makes the file about 10x smaller.

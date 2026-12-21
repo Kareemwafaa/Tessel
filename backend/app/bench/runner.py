@@ -12,6 +12,9 @@ Per object:
      rendered from the ground truth itself, which measures what each
      reconstructor can do with perfect views; the gap between the two runs is
      the error the diffusion stage adds.
+     "redraw" is the exception: it starts from the same views but then changes
+     them, which is the point of it. Its time includes that extra drawing. It is
+     skipped with --oracle, since perfect views leave it nothing to correct.
   4. Reconstruct, clean up (the app's own postprocess), align, score; record
      wall time and peak GPU memory of each stage.
 
@@ -36,7 +39,7 @@ import numpy as np
 import trimesh
 from PIL import Image
 
-from ..backends.base import GenerateOptions
+from ..backends.base import PHOTO_METHODS, GenerateOptions
 from ..pipeline import cameras, multiview, segmentation
 from . import align, gso, metrics, render
 
@@ -66,6 +69,7 @@ class BenchConfig:
     n_points: int = 100_000
     thresholds: tuple[float, ...] = metrics.DEFAULT_THRESHOLDS
     eval_views: int = 4  # novel views for mask IoU / PSNR (0 to skip)
+    texture: bool = False  # also bake each mesh's texture, and score the renders with it
     save_meshes: bool = True
     retry_failed: bool = False
 
@@ -236,7 +240,12 @@ def run(
     started = time.monotonic()
 
     for idx, name in enumerate(names):
-        todo = [(m, s) for s in sources for m in cfg.methods if (name, m, s) not in done]
+        todo = [
+            (m, s)
+            for s in sources
+            for m in cfg.methods
+            if (name, m, s) not in done and not (s == "oracle" and m in PHOTO_METHODS)
+        ]
         if not todo:
             continue
         if limit_minutes is not None and time.monotonic() - started > limit_minutes * 60:
@@ -319,13 +328,28 @@ def _reconstruct_and_score(cfg, backend, ctx, name, method, src, view_arr, mask_
         texture=False,
         seed=cfg.seed,
     )
+    recon = None
     try:
         with measure() as m:
-            mesh, colors = backend.reconstruct_views(view_arr, mask_arr, opts)
-        if colors is not None and len(colors) == len(mesh.vertices):
+            if method in PHOTO_METHODS or cfg.texture:
+                recon = backend.reconstruct(ctx.image, view_arr, mask_arr, opts)
+                mesh, colors = recon.mesh, recon.colors
+            else:
+                mesh, colors = backend.reconstruct_views(view_arr, mask_arr, opts)
+        extra: dict[str, Any] = {}
+        if cfg.texture:
+            t0 = time.perf_counter()
+            # Brightness as in the photo: the app darkens it for its viewer's lights, renders here have none.
+            mesh = backend.texture(ctx.image, recon, opts, albedo_scale=1.0)
+            extra["time_texture_s"] = time.perf_counter() - t0
+        elif colors is not None and len(colors) == len(mesh.vertices):
             mesh.visual.vertex_colors = colors
         t0 = time.perf_counter()
         scores, aligned = score(mesh, ctx.gt, ctx.gt_sample, cfg, ctx.eval_cams, ctx.gt_renders)
+        if cfg.texture:
+            extra["front"] = _front_metrics(cfg, ctx, aligned, out_dir / "objects" / name, method, src)
+        if recon is not None and recon.rounds:
+            extra["rounds"] = _score_rounds(cfg, ctx, recon)
         score_s = time.perf_counter() - t0
     except Exception as exc:
         log.exception("%s / %s / %s failed", name, method, src)
@@ -339,7 +363,8 @@ def _reconstruct_and_score(cfg, backend, ctx, name, method, src, view_arr, mask_
         )
 
     if cfg.save_meshes:
-        aligned.export(out_dir / "objects" / name / f"{method}_{src}.ply")
+        # .ply has no textures
+        aligned.export(out_dir / "objects" / name / f"{method}_{src}.{'glb' if cfg.texture else 'ply'}")
     return _row(
         name,
         method,
@@ -353,7 +378,53 @@ def _reconstruct_and_score(cfg, backend, ctx, name, method, src, view_arr, mask_
         peak_gpu_recon_mib=m.peak_gpu_mib,
         time_scoring_s=score_s,
         **scores,
+        **extra,
     )
+
+
+def _front_metrics(
+    cfg: BenchConfig, ctx: _ObjectContext, aligned: trimesh.Trimesh, obj_dir: Path, method: str, src: str
+) -> dict[str, float]:
+    """Compare renders from where the photo was taken: how faithful the visible side is.
+    Also saves pictures of the front and the back for the report's comparison sheet."""
+    cam = input_camera(cfg, ctx.gt)
+    gt_rgb, gt_alpha = render.render(ctx.gt, cam, background=1.0)
+    rgb, alpha = render.render(aligned, cam, background=1.0, shading=False)
+    dist = float(cam.c2w[:3, 3].norm())
+    back = cameras.orbit_camera(150.0, 20.0, dist, cfg.fov_deg, cfg.input_size)
+    _save(obj_dir / f"{method}_{src}_front.png", rgb)
+    _save(obj_dir / f"{method}_{src}_back.png", render.render(aligned, back, shading=False)[0])
+    _save(obj_dir / "scan_front.png", gt_rgb)
+    _save(obj_dir / "scan_back.png", render.render(ctx.gt, back)[0])
+    return metrics.image_metrics(rgb, gt_rgb, alpha > 0.5, gt_alpha > 0.5)
+
+
+def _save(path: Path, rgb: np.ndarray) -> None:
+    Image.fromarray((rgb * 255 + 0.5).astype(np.uint8)).save(path)
+
+
+def _score_rounds(cfg: BenchConfig, ctx: _ObjectContext, recon) -> list[dict]:
+    """The redraw loop's own score of each round next to the true error, which it never sees:
+    does agreeing with the photo really mean a better shape?"""
+    out, best = [], 0
+    for i, r in enumerate(recon.rounds):
+        if r.mesh is recon.mesh:
+            best = i
+        scores, _ = score(r.mesh, ctx.gt, ctx.gt_sample, cfg, [], [])
+        out.append(
+            {
+                "round": r.index,
+                "check": r.score.to_dict(),
+                "camera_elevation": r.fit.camera.elevation,
+                "redrawn_share": r.redrawn_share,
+                "seconds": r.seconds,
+                "chamfer": scores["aligned"]["chamfer"],
+                "fscore@0.1": scores["aligned"].get("fscore@0.1"),
+            }
+        )
+    for i, r in enumerate(out):
+        r["kept"] = i == best
+    return out
 
 
 def _row(name: str, method: str, src: str, **extra) -> dict:

@@ -40,6 +40,7 @@ surface instead ("projective texturing"):
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 import numpy as np
 import trimesh
@@ -192,6 +193,7 @@ def bake_texture(
     reference: np.ndarray | None = None,
     color_match: float = 1.0,
     albedo_scale: float = ALBEDO_SCALE,
+    repaint: Callable[[np.ndarray, np.ndarray, np.ndarray, float], np.ndarray] | None = None,
 ) -> trimesh.Trimesh:
     """Return a z-up mesh with UVs and a baked baseColor texture.
 
@@ -200,6 +202,8 @@ def bake_texture(
     vertex_colors: (N, 3|4) uint8 fallback for texels that no view sees.
     reference: (M, 3) RGB pixels of the object in the input photo, in [0, 1]; when
     given, the texture's colours are matched to it (`color_match` = strength).
+    repaint: called last with (positions, normals, colours, brightness of the colours relative
+    to the photo) of every texel, returns the final colours (see photo_paint.py).
     """
     vertices = np.asarray(vertices, dtype=np.float64)
     faces = np.asarray(faces, dtype=np.int64)
@@ -253,6 +257,9 @@ def bake_texture(
         seen[:] = True
     if reference is not None and color_match > 0:
         color[seen] = match_colors(color[seen], np.asarray(reference, dtype=np.float64), color_match, albedo_scale)
+    if repaint is not None:
+        matched = reference is not None and color_match > 0
+        color = repaint(pos, nrm, color, albedo_scale if matched else 1.0)
     log.info("texture: %d texels, %.1f%% seen by a view", len(pos), 100.0 * (wsum > 1e-8).mean() if len(pos) else 0)
 
     # 5. write the atlas and pad the charts
