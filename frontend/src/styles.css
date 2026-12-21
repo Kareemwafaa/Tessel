@@ -126,7 +126,7 @@ app-studio canvas:focus-visible { outline-offset: -8px; }
 .dock h1 { font-size: clamp(28px, 2.6vw, 38px); }
 .dock p { margin-top: 8px; color: var(--soft); max-width: 66ch; }
 .dock[data-panel='empty'] { grid-template-columns: minmax(300px, 1fr) minmax(460px, 1.25fr); }
-.dock[data-panel='offline'] { grid-template-columns: 1fr minmax(420px, 1fr); }
+.dock[data-panel='offline'] { grid-template-columns: 1fr auto minmax(420px, 1fr); }
 .dock[data-panel='ready'] { grid-template-columns: minmax(230px, 1fr) auto auto; gap: 32px; }
 .dock[data-panel='working'] { grid-template-columns: auto 1fr auto; gap: 40px; }
 .dock[data-panel='done'] { grid-template-columns: minmax(280px, 1fr) auto auto; }
@@ -142,10 +142,16 @@ app-studio canvas:focus-visible { outline-offset: -8px; }
 .drop b { display: block; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .drop span { color: var(--soft); font-size: 15px; }
 
-.link-form label { font-size: 15px; font-weight: 600; }
+.go.quiet { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge); }
+.go.quiet:hover:not(:disabled) { background: #fff; box-shadow: inset 0 0 0 1.5px var(--ink); }
+
+/* Both steps start at the same height, whatever the link's status line says. */
+.start-gpu, .link-form { align-self: start; }
+.start-gpu .go { margin-top: 8px; }
+:is(.start-gpu > span, .link-form label) { display: block; font-size: 15px; font-weight: 600; white-space: nowrap; }
 .link-form > div { display: flex; gap: 10px; margin-top: 8px; }
 .link-form input { flex: 1; min-width: 0; height: 58px; padding: 0 18px; border: 1.5px solid var(--edge); border-radius: 8px; }
-.link-form .link-status { margin-top: 6px; min-height: 1.5em; font-size: 14px; }
+.link-form .link-status { margin-top: 6px; font-size: 14px; }
 ::placeholder { color: #6b707b; opacity: 1; }
 [data-state='fail'], [data-state='invalid'] { color: var(--error) !important; }
 
@@ -235,6 +241,8 @@ app-page-sections h2 { font-size: clamp(32px, 3.6vw, 52px); }
 .dialog-foot { font-size: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .dialog-foot b { color: var(--ink); font-weight: 600; }
 .dialog-status { font-size: 14px; overflow-wrap: anywhere; }
+.dialog-kaggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-block: 1px solid var(--line); }
+.dialog-kaggle .btn { display: inline-grid; place-items: center; text-decoration: none; }
 .dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .dialog-actions .spacer { flex: 1; }
 .option-name { font-weight: 600; }
@@ -264,6 +272,8 @@ app-page-sections h2 { font-size: clamp(32px, 3.6vw, 52px); }
   .dock[data-panel='ready'] .options { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (max-width: 1100px) {
+  .dock[data-panel='offline'] { grid-template-columns: auto 1fr; gap: 14px 32px; }
+  .dock[data-panel='offline'] > :first-child { grid-column: 1 / -1; }
   .nav nav { gap: 18px; font-size: 14px; }
   .dock[data-panel='empty'] { grid-template-columns: 1fr 1.3fr; gap: 28px; }
   .dock[data-panel='working'] { grid-template-columns: 1fr auto; gap: 14px 32px; }
@@ -295,6 +305,7 @@ app-page-sections h2 { font-size: clamp(32px, 3.6vw, 52px); }
   .go { width: 100%; }
   .drop { flex-direction: column-reverse; align-items: stretch; gap: 10px; min-height: 0; padding: 0; border: 0; text-align: center; }
   .drop b { display: none; }
+  .start-gpu, .link-form { align-self: stretch; }
   .link-form > div { flex-direction: column; }
   .link-form input { flex: none; }
   .options { flex-direction: column; }

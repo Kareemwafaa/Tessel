@@ -69,6 +69,7 @@ describe('App', () => {
     await start(false);
     expect(text()).toContain('Connect a GPU to start');
     expect(el.querySelector('.link-form input')).toBeTruthy();
+    expect(button('Run on Kaggle').getAttribute('href')).toContain('kaggle.com');
   });
 
   it('shows settings once a photo is chosen, and Detail only for NeuS', async () => {

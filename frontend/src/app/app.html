@@ -172,13 +172,24 @@
         <div>
           <h1>Connect a GPU to start</h1>
           <p>
-            Tessel runs on a graphics card you start yourself. Kaggle and Colab lend you one for
-            free.
-            <a href="#gpu" (click)="jumpTo($event, 'gpu')">Show me how</a>
+            Kaggle lends you one for free. In the notebook, turn on the T4 GPU and Internet, then
+            press Run all. The first start takes 10 to 15 minutes.
+            <a href="#gpu" (click)="jumpTo($event, 'gpu')">Other ways</a>
           </p>
         </div>
+        <div class="start-gpu">
+          <span id="start-gpu-label">1. Start a free GPU</span>
+          <a
+            class="go"
+            [href]="links.kaggle"
+            target="_blank"
+            rel="noopener"
+            aria-describedby="start-gpu-label"
+            >Run on Kaggle</a
+          >
+        </div>
         <form class="link-form" (submit)="connectServer($event)">
-          <label for="gpu-link">Link from your notebook</label>
+          <label for="gpu-link">2. Paste the link it prints</label>
           <div>
             <input
               id="gpu-link"
@@ -191,7 +202,12 @@
               [value]="serverDraft()"
               (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')"
             />
-            <button type="submit" class="go" [disabled]="serverTest() === 'testing'">
+            <button
+              type="submit"
+              class="go"
+              [class.quiet]="!serverDraft()"
+              [disabled]="serverTest() === 'testing'"
+            >
               {{ serverTest() === 'testing' ? 'Connecting…' : 'Connect' }}
             </button>
           </div>
@@ -376,6 +392,10 @@
     <p class="dialog-note">
       Tessel sends your photo to a GPU running the model. Paste the link your Colab or Kaggle
       notebook printed (it ends in trycloudflare.com), or any address where the backend runs.
+    </p>
+    <p class="dialog-kaggle">
+      No link yet?
+      <a class="btn quiet" [href]="links.kaggle" target="_blank" rel="noopener">Run on Kaggle</a>
     </p>
 
     <label class="field">

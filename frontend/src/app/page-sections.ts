@@ -110,13 +110,19 @@ export const LINKS = {
         <h2>Bring your own GPU</h2>
         <p>
           Tessel is free and open source, and it runs on a graphics card you start yourself. The
-          notebook takes a few minutes to set up, then gives you a link to paste here.
+          notebook takes 10 to 15 minutes the first time, then gives you a link to paste here.
         </p>
         <ul>
-          <li><a [href]="links.kaggle">Run it on Kaggle</a><span>Free</span></li>
-          <li><a [href]="links.colab">Run it on Google Colab</a><span>Free</span></li>
           <li>
-            <a [href]="links.local">Run it on your own computer</a
+            <a [href]="links.kaggle" target="_blank" rel="noopener">Run it on Kaggle</a
+            ><span>Free</span>
+          </li>
+          <li>
+            <a [href]="links.colab" target="_blank" rel="noopener">Run it on Google Colab</a
+            ><span>Free</span>
+          </li>
+          <li>
+            <a [href]="links.local" target="_blank" rel="noopener">Run it on your own computer</a
             ><span>NVIDIA, 12 GB or more</span>
           </li>
         </ul>
