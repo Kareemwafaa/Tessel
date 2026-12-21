@@ -66,8 +66,7 @@ export const LINKS = {
           <figure>
             <img [src]="'studio/' + r.image" [alt]="r.alt" loading="lazy" />
             <figcaption>
-              <b>{{ r.title }}</b
-              >{{ r.note }}
+              <b>{{ r.title }}</b>{{ r.note }}
             </figcaption>
           </figure>
         }
