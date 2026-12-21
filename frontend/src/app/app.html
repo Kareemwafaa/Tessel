@@ -70,7 +70,6 @@
       </a>
       <nav>
         <a class="wide-only" href="#how" (click)="jumpTo($event, 'how')">How it works</a>
-        <a class="wide-only" href="#expect" (click)="jumpTo($event, 'expect')">What to expect</a>
         <a class="wide-only" [href]="links.repo">GitHub</a>
         <button
           type="button"
@@ -89,9 +88,7 @@
     @if (subject().kind === 'example') {
       <figure class="example-photo">
         <img src="studio/example-photo.webp" alt="" width="960" height="720" />
-        <figcaption>
-          Example. <a href="#expect" (click)="jumpTo($event, 'expect')">See real results</a>
-        </figcaption>
+        <figcaption>Example object</figcaption>
       </figure>
     }
     @if (studioFailed()) {
