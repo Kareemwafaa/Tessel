@@ -84,14 +84,11 @@ GPU service is put together, not just the model:
   `Idempotency-Key` on submit. Postgres is the source of truth.
 - **API.** Versioned REST, API keys, token-bucket rate limits, live progress
   over Server-Sent Events, RFC 9457 errors.
-- **Observability.** Structured logs, Prometheus metrics with a provisioned
-  Grafana dashboard, and OpenTelemetry traces that follow a job from the HTTP
-  request, through the queue, into each GPU stage.
+- **Logs.** Structured lines tagged with the request and job id, so one job can
+  be followed from the gateway to the worker.
 - **Two run modes, one code base.** `docker compose up` runs the full stack
-  (Postgres, Redis, S3, workers, Prometheus, Grafana, Jaeger); `python -m app.lite`
-  runs it all in one process on a free notebook GPU.
-
-![One job traced across the gateway, the queue and a worker](docs/media/jaeger-trace.png)
+  (Postgres, Redis, S3, workers); `python -m app.lite` runs it all in one
+  process on a free notebook GPU.
 
 Diagrams, the failure-handling table and nine design decision records are in
 [docs/architecture/](docs/architecture/README.md). CI runs the unit tests,
@@ -204,7 +201,7 @@ model. It goes straight to a private Supabase table with no server to run; see
 | [`notebooks/`](notebooks/) | Colab and Kaggle notebooks: run the backend, or run the accuracy benchmark |
 | [`scripts/`](scripts/) | `setup_gpu_env.sh` (pinned environment) and `serve_public.py` (server + tunnel) |
 | [`docs/`](docs/) | Architecture, design decisions (ADRs), the benchmark protocol and screenshots |
-| [`deploy/`](deploy/), `docker-compose.yml` | The full stack: Prometheus, Grafana and S3 config, smoke test |
+| [`deploy/`](deploy/), `docker-compose.yml` | The full stack: S3 config, smoke test |
 
 ## References
 

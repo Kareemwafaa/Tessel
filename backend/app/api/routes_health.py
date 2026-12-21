@@ -3,8 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse, Response
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from fastapi.responses import JSONResponse
 
 from ..container import Container
 from .deps import container
@@ -65,8 +64,3 @@ async def health(c: Container = Depends(container)) -> HealthOut:
         queue_size=queue_size,
         workers=len(workers),
     )
-
-
-@router.get("/metrics", include_in_schema=False)
-async def prometheus_metrics() -> Response:
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

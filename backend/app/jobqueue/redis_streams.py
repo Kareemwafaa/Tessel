@@ -39,7 +39,6 @@ def _message(entry_id, fields) -> Message:
     return Message(
         delivery_id=entry_id.decode() if isinstance(entry_id, bytes) else entry_id,
         job_id=f["job_id"],
-        traceparent=f.get("traceparent") or None,
         enqueued_at=float(f.get("enqueued_at", 0)),
         fields=f,
     )
@@ -60,15 +59,15 @@ class RedisStreamQueue:
             if "BUSYGROUP" not in str(exc):
                 raise
 
-    def _fields(self, job_id: str, traceparent: Optional[str]) -> dict:
-        return {"job_id": job_id, "traceparent": traceparent or "", "enqueued_at": f"{time.time():.3f}"}
+    def _fields(self, job_id: str) -> dict:
+        return {"job_id": job_id, "enqueued_at": f"{time.time():.3f}"}
 
-    async def enqueue(self, job_id: str, traceparent: Optional[str] = None, delay_s: float = 0.0) -> None:
+    async def enqueue(self, job_id: str, delay_s: float = 0.0) -> None:
         if delay_s > 0:
-            member = json.dumps({**self._fields(job_id, traceparent), "nonce": uuid.uuid4().hex})
+            member = json.dumps({**self._fields(job_id), "nonce": uuid.uuid4().hex})
             await self.r.zadd(self.delayed, {member: time.time() + delay_s})
         else:
-            await self.r.xadd(self.stream, self._fields(job_id, traceparent))
+            await self.r.xadd(self.stream, self._fields(job_id))
 
     async def receive(self, consumer: str, block_s: float = 5.0) -> Optional[Message]:
         res = await self.r.xreadgroup(
@@ -92,7 +91,7 @@ class RedisStreamQueue:
         await self.r.xclaim(self.stream, self.group, consumer, 0, [msg.delivery_id], justid=True)
 
     async def retry(self, msg: Message, delay_s: float) -> None:
-        await self.enqueue(msg.job_id, msg.traceparent, delay_s=max(delay_s, 0.001))
+        await self.enqueue(msg.job_id, delay_s=max(delay_s, 0.001))
         await self.ack(msg)
 
     async def dead_letter(self, msg: Message, reason: str, error_code: str) -> None:
@@ -121,7 +120,7 @@ class RedisStreamQueue:
             # ZREM is the claim: when several workers promote at once, one wins.
             if await self.r.zrem(self.delayed, member):
                 f = json.loads(member)
-                await self.r.xadd(self.stream, self._fields(f["job_id"], f.get("traceparent") or None))
+                await self.r.xadd(self.stream, self._fields(f["job_id"]))
                 moved += 1
         return moved
 

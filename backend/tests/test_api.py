@@ -148,13 +148,10 @@ def test_inflight_cap(tmp_path):
         assert r.status_code == 429 and r.json()["code"] == "too_many_inflight_jobs"
 
 
-def test_health_readiness_metrics(client):
+def test_health_and_readiness(client):
     assert client.get("/healthz").json() == {"status": "ok"}
     ready = client.get("/readyz").json()
     assert ready["status"] == "ready" and ready["checks"]["database"] == "ok"
-    submit(client)
-    text = client.get("/metrics").text
-    assert "jobs_submitted_total" in text and "http_request_duration_seconds" in text
     assert client.get("/healthz").headers["X-Request-ID"]
 
 

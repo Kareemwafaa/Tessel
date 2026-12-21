@@ -11,7 +11,7 @@ single process on one free notebook GPU (`python -m app.lite`).
 - [Job state machine](#job-state-machine)
 - [Failure handling](#failure-handling)
 - [API](#api)
-- [Observability](#observability)
+- [Logging](#logging)
 - [Run modes](#run-modes)
 - [Code map](#code-map)
 - [Scaling path](#scaling-path)
@@ -58,11 +58,6 @@ flowchart LR
     w1 -- "retry" --> delayed
     delayed -- "due → XADD" --> stream
     w1 -- "exhausted" --> dead
-
-    prom["Prometheus"] -. scrape .-> gw
-    prom -. scrape .-> w1
-    jaeger["Jaeger (OTLP)"] -. traces .- gw
-    jaeger -. traces .- w1
 ```
 
 | Component | Responsibility | State |
@@ -95,7 +90,7 @@ sequenceDiagram
     else new
         G->>S: put inputs/<sha256>.png
         G->>DB: INSERT job (queued)
-        G->>Q: XADD {job_id, traceparent}
+        G->>Q: XADD {job_id}
         G-->>C: 202 + Location + events_url
     end
     C->>G: GET /v1/jobs/{id}/events
@@ -178,7 +173,7 @@ the original routes stay as aliases so the web app keeps working.
 | `/v1/admin/api-keys` | Create, list and revoke API keys (admin) |
 | `/v1/admin/dead-letters`, `/v1/admin/jobs/{id}/redrive` | Inspect and re-drive dead-lettered jobs (admin) |
 | `/v1/admin/queue` | Queue depth by state and live workers (admin) |
-| `/healthz`, `/readyz`, `/health`, `/metrics` | Liveness, readiness, legacy status, Prometheus |
+| `/healthz`, `/readyz`, `/health` | Liveness, readiness, legacy status |
 
 **Auth.** Keys look like `i3d_<prefix>_<secret>`; only a SHA-256 hash is
 stored. Send them as `X-API-Key` or `Authorization: Bearer`. With
@@ -193,39 +188,12 @@ Responses carry `RateLimit-Limit` and `RateLimit-Remaining`; a refusal is a
 **Errors.** Every error is an RFC 9457 `application/problem+json` body with
 a stable `code` and the `request_id`.
 
-## Observability
+## Logging
 
-- **Logs.** structlog JSON lines with `request_id`, `job_id`, `attempt`,
-  `worker_id` and `trace_id`, bound through context variables.
-- **Metrics.** The gateway serves `/metrics`; each worker serves its own on
-  port 9100. Highlights: `jobs_submitted_total`, `jobs_finished_total{status,error_code}`,
-  `job_duration_seconds`, `job_stage_duration_seconds{stage}`, `queue_depth{state}`,
-  `job_retries_total`, `jobs_dead_lettered_total`, `rate_limited_total`,
-  `http_request_duration_seconds{route}`, `worker_gpu_memory_bytes`.
-- **Dashboard.** `deploy/grafana/dashboards/image-to-3d.json` is provisioned
-  automatically: throughput, p50/p95 latency, stage timings, queue depth,
-  failures by code, retries and dead letters, HTTP latency.
-- **Traces.** OpenTelemetry instruments FastAPI, SQLAlchemy and Redis. The
-  W3C `traceparent` travels inside each queue message, so the worker's
-  `job.run` span joins the HTTP request's trace in Jaeger. Off unless
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
-
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 \
-  docker compose --profile cpu --profile observability up --build --scale worker-cpu=3
-# Grafana http://localhost:3001  Prometheus :9090  Jaeger :16686
-```
-
-The provisioned Grafana dashboard during a load test (three CPU workers with the
-mock model, a few deliberately blank images that fail with `no_foreground`):
-
-![Grafana dashboard](../media/grafana-dashboard.png)
-
-One job as a single distributed trace: the HTTP request, the Postgres insert
-and the `XADD` in the gateway, then the worker picking the message up and
-running each stage. The trace context crossed the queue inside the message.
-
-![Jaeger trace](../media/jaeger-trace.png)
+structlog writes one line per event with `request_id`, `job_id`, `attempt` and
+`worker_id`, bound through context variables, so one job's lines can be picked
+out of the log. JSON in the full stack, plain text in lite mode. Queue depth
+and live workers are at `/v1/admin/queue`.
 
 ## Run modes
 
@@ -241,9 +209,8 @@ implementations; `app/container.py` is the only place that picks one.
 | Rate limiter | Redis token bucket (Lua) | In-memory token bucket |
 | Worker | Separate containers, one GPU each | Background task in the API process |
 
-Compose profiles: `gpu` adds the real worker (NVIDIA GPU), `cpu` adds a
-worker with a mock model for laptops and CI, and `observability` adds
-Prometheus, Grafana and Jaeger. Scale workers with
+Compose profiles: `gpu` adds the real worker (NVIDIA GPU), and `cpu` adds a
+worker with a mock model for laptops and CI. Scale workers with
 `docker compose --profile cpu up --scale worker-cpu=3`.
 
 ## Code map
@@ -260,14 +227,14 @@ backend/app/
   storage/           ObjectStorage interface, S3 and local
   db/                models, repositories, Alembic migrations
   worker/            the worker loop and the pipeline adapter
-  core/              config, errors, logging, metrics, tracing, rate limiting
+  core/              config, errors, logging, rate limiting
   pipeline/          the ML: segmentation, Zero123++, NeuS, meshing
 ```
 
 ## Scaling path
 
 1. **More GPUs:** add worker replicas. The consumer group spreads jobs over them.
-2. **Bursts:** the queue depth metric and the in-flight cap drive autoscaling
+2. **Bursts:** the queue depth (`/v1/admin/queue`) and the in-flight cap can drive autoscaling
    (KEDA on Kubernetes, or Modal).
 3. **Hot reads:** job snapshots are tiny; read replicas or a short cache come
    before any change of architecture.

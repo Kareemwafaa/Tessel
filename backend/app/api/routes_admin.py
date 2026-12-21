@@ -60,7 +60,7 @@ async def redrive(job_id: uuid.UUID, c: Container = Depends(container)) -> JobOu
     if not await c.jobs.reset_for_redrive(job_id):
         raise AppError(409, "not_dead_lettered", "Only dead-lettered jobs can be re-driven.")
     job = await c.jobs.get(job_id)
-    await c.queue.enqueue(str(job_id), job.traceparent if job else None)
+    await c.queue.enqueue(str(job_id))
     log.info("job_redriven", job_id=str(job_id))
     return JobOut.from_job(job)
 

@@ -16,7 +16,7 @@ class InMemoryQueue:
     def __init__(self) -> None:
         self._ready: deque[Message] = deque()
         self._inflight: dict[str, tuple[Message, str, float]] = {}  # id -> (msg, consumer, lease start)
-        self._delayed: list[tuple[float, int, str, Optional[str]]] = []
+        self._delayed: list[tuple[float, int, str]] = []
         self._dead: list[dict] = []
         self._ids = itertools.count(1)
         self._cond = asyncio.Condition()
@@ -24,20 +24,19 @@ class InMemoryQueue:
     async def setup(self) -> None:
         pass
 
-    def _new(self, job_id: str, traceparent: Optional[str]) -> Message:
+    def _new(self, job_id: str) -> Message:
         return Message(
             delivery_id=f"{int(time.time() * 1000)}-{next(self._ids)}",
             job_id=job_id,
-            traceparent=traceparent,
             enqueued_at=time.time(),
         )
 
-    async def enqueue(self, job_id: str, traceparent: Optional[str] = None, delay_s: float = 0.0) -> None:
+    async def enqueue(self, job_id: str, delay_s: float = 0.0) -> None:
         async with self._cond:
             if delay_s > 0:
-                heapq.heappush(self._delayed, (time.time() + delay_s, next(self._ids), job_id, traceparent))
+                heapq.heappush(self._delayed, (time.time() + delay_s, next(self._ids), job_id))
             else:
-                self._ready.append(self._new(job_id, traceparent))
+                self._ready.append(self._new(job_id))
                 self._cond.notify_all()
 
     async def receive(self, consumer: str, block_s: float = 5.0) -> Optional[Message]:
@@ -63,7 +62,7 @@ class InMemoryQueue:
             self._inflight[msg.delivery_id] = (msg, consumer, time.monotonic())
 
     async def retry(self, msg: Message, delay_s: float) -> None:
-        await self.enqueue(msg.job_id, msg.traceparent, delay_s=max(delay_s, 0.001))
+        await self.enqueue(msg.job_id, delay_s=max(delay_s, 0.001))
         await self.ack(msg)
 
     async def dead_letter(self, msg: Message, reason: str, error_code: str) -> None:
@@ -92,8 +91,8 @@ class InMemoryQueue:
         async with self._cond:
             now = time.time()
             while self._delayed and self._delayed[0][0] <= now:
-                _, _, job_id, tp = heapq.heappop(self._delayed)
-                self._ready.append(self._new(job_id, tp))
+                _, _, job_id = heapq.heappop(self._delayed)
+                self._ready.append(self._new(job_id))
                 moved += 1
             if moved:
                 self._cond.notify_all()

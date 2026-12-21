@@ -36,7 +36,6 @@ COPY alembic.ini ./
 COPY app ./app
 ENV MODEL_BACKEND=mock U2NET_HOME=/home/app/.u2net
 USER app
-EXPOSE 9100
 CMD ["python", "-m", "app.worker"]
 
 # --- GPU worker ----------------------------------------------------------------------
@@ -60,5 +59,4 @@ f('TencentARC/InstantMesh', 'instant_mesh_large.ckpt'); f('TencentARC/InstantMes
 COPY alembic.ini ./
 COPY app ./app
 USER app
-EXPOSE 9100
 CMD ["python", "-m", "app.worker"]

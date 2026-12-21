@@ -2,9 +2,6 @@
 #
 #   docker compose --profile cpu up --build            # mock model, any laptop
 #   docker compose --profile gpu up --build            # real pipeline, NVIDIA GPU
-#   docker compose --profile cpu --profile observability up --build
-#       + Prometheus :9090, Grafana :3001 (admin/admin), Jaeger :16686
-#       (set OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 to send traces)
 #   docker compose --profile cpu up --scale worker-cpu=3   # more workers
 #
 # API: http://localhost:8000/docs   S3 (SeaweedFS): http://localhost:8333
@@ -23,7 +20,6 @@ x-backend-env: &backend-env
   AUTH_MODE: ${AUTH_MODE:-optional}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:4200}
   LOG_JSON: "true"
-  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 x-worker: &worker
   restart: unless-stopped
@@ -112,31 +108,6 @@ services:
       resources:
         reservations:
           devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
-
-  prometheus:
-    image: prom/prometheus:v2.54.1
-    profiles: [observability]
-    volumes: [./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
-    ports: ["9090:9090"]
-
-  grafana:
-    image: grafana/grafana:11.2.2
-    profiles: [observability]
-    environment:
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-    volumes:
-      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3001:3000"]
-    depends_on: [prometheus]
-
-  jaeger:
-    image: jaegertracing/all-in-one:1.62.0
-    profiles: [observability]
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
-    ports: ["16686:16686"]
 
 volumes:
   pgdata:

@@ -14,7 +14,6 @@ from fastapi.responses import StreamingResponse
 
 from ..backends.base import GenerateOptions
 from ..container import Container
-from ..core import metrics
 from ..core.errors import AppError
 from ..services.jobs import submit_job
 from .auth import Principal
@@ -181,7 +180,6 @@ async def job_events(
     job = await visible_job(job_id, p, c)
 
     async def stream():
-        metrics.SSE_CONNECTIONS.inc()
         try:
             async with c.bus.subscribe(str(job.id)) as sub:
                 current = await c.jobs.get(job.id)
@@ -214,8 +212,6 @@ async def job_events(
                         yield ": keep-alive\n\n"
         except asyncio.CancelledError:
             return
-        finally:
-            metrics.SSE_CONNECTIONS.dec()
 
     return StreamingResponse(
         stream(),

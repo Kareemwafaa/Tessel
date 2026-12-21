@@ -106,7 +106,6 @@ class Job(Base):
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     request_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     worker_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    traceparent: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     started_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)

@@ -102,13 +102,10 @@ class Settings(BaseSettings):
 
     # --- Worker ------------------------------------------------------------------
     worker_id: Optional[str] = None
-    worker_metrics_port: int = 9100
 
-    # --- Observability -------------------------------------------------------------
+    # --- Logging -------------------------------------------------------------------
     log_level: str = "INFO"
     log_json: bool = True
-    otel_exporter_otlp_endpoint: Optional[str] = None
-    metrics_enabled: bool = True
 
     @field_validator("cors_origins", mode="before")
     @classmethod

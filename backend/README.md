@@ -39,9 +39,9 @@ F-score, normal consistency, time, GPU memory); see [docs/benchmark.md](../docs/
 
 Around the pipeline sits a small distributed system: a FastAPI gateway, a
 Redis Streams job queue, GPU workers, Postgres and S3 storage, with retries,
-dead letters, idempotency, rate limits, live progress (SSE), metrics and
-traces. It also runs as one process on a free notebook GPU. The design, the
-failure handling and the decision records (ADRs) are in
+dead letters, idempotency, rate limits, live progress (SSE) and
+structured logs. It also runs as one process on a free notebook GPU. The
+design, the failure handling and the decision records (ADRs) are in
 [docs/architecture](../docs/architecture/README.md).
 
 ## The theory, stage by stage
@@ -288,7 +288,7 @@ Interactive docs are served at `/docs`. The full route list is in
 | `GET` | `/v1/jobs/{id}/events` | Live progress as Server-Sent Events |
 | `GET` | `/v1/jobs/{id}/result` | The mesh, `model/gltf-binary`. 404 until ready, 409 if the job failed |
 | `GET` | `/v1/jobs/{id}/views` | The six generated views as one 3×2 PNG |
-| `GET` | `/health`, `/readyz`, `/metrics` | Status, readiness, Prometheus metrics |
+| `GET` | `/health`, `/readyz` | Status, readiness |
 
 `POST /v1/jobs` form fields (all optional except `image`):
 
@@ -372,13 +372,10 @@ From the repository root:
 docker compose --profile cpu up --build                 # mock model, any machine
 docker compose --profile gpu up --build                 # real pipeline, NVIDIA GPU (~12 GB)
 docker compose --profile cpu up --scale worker-cpu=3    # more workers
-OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 \
-  docker compose --profile cpu --profile observability up --build
 ```
 
 This starts Postgres, Redis, an S3 server (SeaweedFS), a migration job, the API
-gateway on port 8000 and the workers. The `observability` profile adds
-Prometheus (9090), Grafana (3001, dashboard provisioned) and Jaeger (16686).
+gateway on port 8000 and the workers.
 `bash deploy/smoke_test.sh` submits a job end to end. The default admin key is
 `i3d_00000000_dev-admin-key-change-me`; set `ADMIN_API_KEY` for anything public.
 
@@ -422,7 +419,6 @@ All settings are environment variables (`app/core/config.py` has the full list).
 | `VISIBILITY_TIMEOUT_S` | `60` | Lease after which a dead worker's job is reclaimed |
 | `ANON_SUBMIT_PER_MINUTE`, `ANON_MAX_INFLIGHT` | `5`, `2` | Limits for anonymous callers (API keys get higher ones) |
 | `JOB_TTL_HOURS` | `0` | Delete job outputs after this; `0` keeps them |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Turns tracing on |
 | `DIFFUSION_STEPS`, `RECON_ITERS`, `MC_RESOLUTION`, `FOREGROUND_RATIO` | | Defaults for the form fields above |
 | `RECONSTRUCTOR`, `TEXTURE_SIZE`, `TARGET_FACES` | `instantmesh`, `1024`, `40000` | Defaults for the quality form fields |
 | `INSTANTMESH_VARIANT` | `large` | `large` or `base` (smaller, less GPU memory) |
