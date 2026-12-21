@@ -189,13 +189,17 @@ class Worker:
         state = {"stage": None, "stage_started": time.monotonic(), "db_at": 0.0, "progress": 0.0}
         stage_spans = StageSpans()  # one child span of job.run per pipeline stage
 
+        in_order = asyncio.Lock()  # first come, first served: a slow write must not land after a newer one
+
         async def report(progress: float, stage: Optional[str], force: bool) -> None:
             try:
-                await self.c.bus.publish(job_id, {"type": "progress", "progress": round(progress, 3), "stage": stage})
-                now = time.monotonic()
-                if force or now - state["db_at"] >= self.s.progress_db_interval_s:
-                    state["db_at"] = now
-                    await self.c.jobs.set_progress(uuid.UUID(job_id), progress, stage)
+                async with in_order:
+                    event = {"type": "progress", "progress": round(progress, 3), "stage": stage}
+                    await self.c.bus.publish(job_id, event)
+                    now = time.monotonic()
+                    if force or now - state["db_at"] >= self.s.progress_db_interval_s:
+                        state["db_at"] = now
+                        await self.c.jobs.set_progress(uuid.UUID(job_id), progress, stage)
             except Exception:  # progress is best effort; never fail the job over it
                 log.warning("progress_report_failed", exc_info=True)
 

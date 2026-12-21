@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 import uuid
@@ -164,6 +165,31 @@ def test_a_retry_does_not_show_the_failed_attempts_views(tmp_path):
         finally:
             backend.resume.set()
         assert wait_for(client, job_id)["status"] == "succeeded"
+
+
+def test_a_slow_progress_write_cannot_overwrite_a_newer_one(tmp_path, monkeypatch):
+    backend = PausingBackend()
+    with client_for(make_settings(tmp_path), backend=backend) as client:
+        jobs = container(client).jobs
+        set_progress, written = jobs.set_progress, []
+
+        async def slow_at_first(job_id, progress, stage):
+            if stage == "segmenting":
+                await asyncio.sleep(0.2)
+            await set_progress(job_id, progress, stage)
+            written.append(stage)
+
+        monkeypatch.setattr(jobs, "set_progress", slow_at_first)
+        job_id = submit(client).json()["job_id"]
+        try:
+            deadline = time.time() + 5
+            while len(written) < 3 and time.time() < deadline:
+                time.sleep(0.03)
+            assert written == ["segmenting", "segmenting", "segmenting_views"]
+            assert client.get(f"/v1/jobs/{job_id}").json()["stage"] == "segmenting_views"
+        finally:
+            backend.resume.set()
+        wait_for(client, job_id)
 
 
 def test_a_failed_early_views_upload_does_not_fail_the_job(tmp_path, monkeypatch):
