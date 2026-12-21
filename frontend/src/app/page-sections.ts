@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 
-const REPO = 'https://github.com/Kareemwafaa/Image-to-3D-mesh';
+const REPO = 'https://github.com/Kareemwafaa/Tessel';
 const NOTEBOOK = 'notebooks/tessel_backend.ipynb';
 
 export const LINKS = {
   repo: REPO,
   benchmark: `${REPO}/blob/main/docs/benchmark.md#results`,
-  colab: `https://colab.research.google.com/github/Kareemwafaa/Image-to-3D-mesh/blob/main/${NOTEBOOK}`,
+  colab: `https://colab.research.google.com/github/Kareemwafaa/Tessel/blob/main/${NOTEBOOK}`,
   kaggle: `https://www.kaggle.com/kernels/welcome?src=${REPO}/blob/main/${NOTEBOOK}`,
   local: `${REPO}#run-it`,
 };
