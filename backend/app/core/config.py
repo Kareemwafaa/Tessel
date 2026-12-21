@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     preload_instantmesh: bool = True
     # Move Zero123++ to CPU RAM while reconstructing. Unset = automatic (GPUs under 20 GiB).
     low_vram: Optional[bool] = None
-    default_reconstructor: Literal["instantmesh", "neus"] = Field(
+    default_reconstructor: Literal["instantmesh", "neus", "redraw"] = Field(
         "instantmesh", validation_alias=AliasChoices("RECONSTRUCTOR", "DEFAULT_RECONSTRUCTOR")
     )
     default_color_match: float = Field(

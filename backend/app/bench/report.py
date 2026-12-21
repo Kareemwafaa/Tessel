@@ -24,11 +24,11 @@ from pathlib import Path
 
 import numpy as np
 
-METHOD_LABELS = {"instantmesh": "InstantMesh", "neus": "NeuS (classic)"}
+METHOD_LABELS = {"instantmesh": "InstantMesh", "neus": "NeuS (classic)", "redraw": "Check and redraw"}
 VIEWS_LABELS = {"generated": "Zero123++ views", "oracle": "ground-truth views"}
-# Categorical slots 1 and 2 of the reference palette (validated for colour-vision deficiency).
-METHOD_COLORS = {"instantmesh": "#257de0", "neus": "#f47230"}
-FALLBACK_COLORS = ("#00b894", "#6a4ce2", "#ec4647")
+# Categorical slots 1 to 3 of the reference palette (validated for colour-vision deficiency).
+METHOD_COLORS = {"instantmesh": "#257de0", "neus": "#f47230", "redraw": "#00b894"}
+FALLBACK_COLORS = ("#6a4ce2", "#ec4647")
 
 # (key in the row, column title, higher is better, format)
 COLUMNS = (
@@ -40,6 +40,11 @@ COLUMNS = (
     ("render.mask_iou", "Mask IoU ↑", True, "{:.3f}"),
     ("render.psnr", "PSNR (dB) ↑", True, "{:.2f}"),
 )
+# Only with --texture.
+FRONT_COLUMN = ("front.psnr", "Front PSNR (dB) ↑", True, "{:.2f}")
+# Methods compared object by object: the first against each of the others.
+SHORT_NAMES = {"instantmesh": "InstantMesh", "neus": "NeuS", "redraw": "Check and redraw"}
+PAIRS = (("instantmesh", "neus"), ("redraw", "instantmesh"))
 
 
 def load_rows(path: Path) -> list[dict]:
@@ -98,7 +103,7 @@ class Group:
 
 
 def groups(rows: list[dict]) -> list[Group]:
-    order = {"instantmesh": 0, "neus": 1}
+    order = {"instantmesh": 0, "redraw": 1, "neus": 2}
     objects = {r["object"] for r in rows}
     keys = sorted({(r["method"], r["views"]) for r in rows}, key=lambda k: (k[1] != "generated", order.get(k[0], 9), k))
     return [Group(m, v, [r for r in rows if r["method"] == m and r["views"] == v], len(objects)) for m, v in keys]
@@ -140,11 +145,12 @@ def _median(values: np.ndarray) -> float | None:
 
 def markdown(rows: list[dict], config: dict | None = None) -> str:
     gs = groups(rows)
-    head = ["Method", "Ok"] + [c[1] for c in COLUMNS] + ["Recon. time (s)", "Peak GPU (GiB)"]
+    columns = COLUMNS + ((FRONT_COLUMN,) if any(get(r, FRONT_COLUMN[0]) is not None for r in rows) else ())
+    head = ["Method", "Ok"] + [c[1] for c in columns] + ["Recon. time (s)", "Peak GPU (GiB)"]
     lines = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] + ["---:"] * (len(head) - 1)) + "|"]
     for g in gs:
         cells = [g.label, f"{len(g.ok)}/{g.total}"]
-        cells += [_fmt(g.summary(key), fmt) for key, _, _, fmt in COLUMNS]
+        cells += [_fmt(g.summary(key), fmt) for key, _, _, fmt in columns]
         t = _median(g.values("time_recon_s"))
         mem = g.values("peak_gpu_recon_mib")
         cells.append("–" if t is None else f"{t:.1f}")
@@ -161,16 +167,19 @@ def markdown(rows: list[dict], config: dict | None = None) -> str:
     gen = [g for g in gs if g.views == "generated"]
     view_t = _median(gen[0].values("time_views_s")) if gen else None
     if view_t is not None:
-        notes.append(f"Generating the six Zero123++ views (shared by both methods) took a median {view_t:.1f} s.")
+        notes.append(f"Generating the six Zero123++ views (the same for every method) took a median {view_t:.1f} s.")
     methods = [g.method for g in gen]
-    if "instantmesh" in methods and "neus" in methods:
-        for key, title, hb, _ in COLUMNS[:5]:
-            pr = paired(rows, "instantmesh", "neus", "generated", key, hb)
+    for a, b in PAIRS:
+        if a not in methods or b not in methods:
+            continue
+        for key, title, hb, _ in columns if a == "redraw" else COLUMNS[:5]:
+            pr = paired(rows, a, b, "generated", key, hb)
             if pr:
                 notes.append(
-                    f"- {title.split(' ')[0]}: InstantMesh better on {pr['wins']}/{pr['n']} objects "
-                    f"(Wilcoxon signed-rank p = {pr['p']:.2g})."
+                    f"- {title.split(' ↑')[0].split(' ↓')[0]}: {SHORT_NAMES[a]} better than {SHORT_NAMES[b]} on "
+                    f"{pr['wins']}/{pr['n']} objects (Wilcoxon signed-rank p = {pr['p']:.2g})."
                 )
+    notes += _judge_note(rows)
     if config:
         notes.append("")
         notes.append(
@@ -181,9 +190,23 @@ def markdown(rows: list[dict], config: dict | None = None) -> str:
     return "\n".join(lines + notes) + "\n"
 
 
+def _judge_note(rows: list[dict]) -> list[str]:
+    """Does the redraw loop choose well? It never sees the scan, only the photo."""
+    runs = [r["rounds"] for r in rows if r["method"] == "redraw" and r.get("status") == "ok" and r.get("rounds")]
+    tried = [r for r in runs if len(r) > 1]
+    if not runs:
+        return []
+    right = sum(min(r, key=lambda x: x["chamfer"])["kept"] for r in tried)
+    changed = sum(not r[0]["kept"] for r in runs)
+    return [
+        f"- Check and redraw changed the model on {changed}/{len(runs)} objects. Of the rounds it could choose from, "
+        f"its choice agreed with the scan on {right}/{len(tried)} (the kept round had the lowest Chamfer distance)."
+    ]
+
+
 def write_csv(rows: list[dict], path: Path) -> None:
     fields = ["object", "method", "views", "status", "faces", "time_views_s", "time_recon_s", "peak_gpu_recon_mib"]
-    keys = [c[0] for c in COLUMNS] + ["aligned.accuracy", "aligned.completeness", "unaligned.chamfer"]
+    keys = [c[0] for c in (*COLUMNS, FRONT_COLUMN)] + ["aligned.accuracy", "aligned.completeness", "unaligned.chamfer"]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(fields + keys + ["error"])
@@ -276,6 +299,31 @@ def _esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def comparison_sheet(rows: list[dict], out_dir: Path, cell: int = 220):
+    """One row per object: photo | front of each method and the scan | back of each. None without --texture."""
+    from PIL import Image, ImageDraw
+
+    methods = [g.method for g in groups(rows) if g.views == "generated"]
+    sources = [(f"{m}_generated", SHORT_NAMES.get(m, m)) for m in methods] + [("scan", "Real object")]
+    columns = [("input", "Photo")]
+    columns += [(f"{s}_{side}", f"{label}, {side}") for side in ("front", "back") for s, label in sources]
+    folders = [out_dir / "objects" / o for o in sorted({r["object"] for r in rows})]
+    folders = [f for f in folders if (f / "scan_front.png").is_file()]
+    if not folders:
+        return None
+    head = 24
+    sheet = Image.new("RGB", (cell * len(columns), head + cell * len(folders)), "white")
+    pen = ImageDraw.Draw(sheet)
+    for c, (file, title) in enumerate(columns):
+        pen.text((c * cell + 6, 6), title, fill="#191919")
+        for r, folder in enumerate(folders):
+            path = folder / f"{file}.png"
+            if path.is_file():  # missing when the method failed on this object
+                img = Image.open(path).convert("RGBA").resize((cell, cell), Image.LANCZOS)
+                sheet.paste(img, (c * cell, head + r * cell), img)
+    return sheet
+
+
 def write_report(out_dir: Path) -> dict[str, Path]:
     rows = load_rows(out_dir / "results.jsonl")
     config_path = out_dir / "config.json"
@@ -284,4 +332,8 @@ def write_report(out_dir: Path) -> dict[str, Path]:
     paths["markdown"].write_text(markdown(rows, config))
     write_csv(rows, paths["csv"])
     paths["chart"].write_text(svg_chart(rows))
+    sheet = comparison_sheet(rows, out_dir)
+    if sheet is not None:
+        paths["comparison"] = out_dir / "comparison.jpg"
+        sheet.save(paths["comparison"], quality=88)
     return paths

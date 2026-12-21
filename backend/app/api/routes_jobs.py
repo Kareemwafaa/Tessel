@@ -49,8 +49,10 @@ async def create_job(
     mc_resolution: Optional[int] = Form(None, ge=32, le=512),
     diffusion_steps: Optional[int] = Form(None, ge=10, le=150),
     recon_iters: Optional[int] = Form(None, ge=100, le=20000),
-    reconstructor: Optional[Literal["instantmesh", "neus"]] = Form(
-        None, description="instantmesh (fast, default) or neus (classic per-object fit)"
+    reconstructor: Optional[Literal["instantmesh", "neus", "redraw"]] = Form(
+        None,
+        description="instantmesh (fast, default), neus (classic per-object fit) or redraw "
+        "(instantmesh, checked against the photo and redrawn where it disagrees)",
     ),
     texture: bool = Form(True, description="Bake a colour texture from the generated views"),
     texture_size: Optional[int] = Form(None, ge=256, le=2048),

@@ -371,7 +371,7 @@ def test_report_paired_statistics():
     pr = report.paired(rows, "instantmesh", "neus", "generated", "aligned.chamfer", higher_better=False)
     assert pr["wins"] == 12 and pr["n"] == 12 and pr["p"] < 0.01
     md = report.markdown(rows)
-    assert "InstantMesh better on 12/12 objects" in md
+    assert "InstantMesh better than NeuS on 12/12 objects" in md
     assert "| InstantMesh | 12/12 |" in md and "| NeuS (classic) | 12/12 |" in md
     lo, hi = report.bootstrap_ci(np.array([1.0, 2.0, 3.0, 4.0]))
     assert 1.0 <= lo < 2.5 < hi <= 4.0

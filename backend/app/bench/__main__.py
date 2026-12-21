@@ -22,7 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run (or resume) the benchmark")
     run.add_argument("--out", type=Path, required=True, help="results folder (resumes if it has results)")
     run.add_argument("--data", type=Path, default=Path.home() / ".cache" / "tessel" / "gso", help="GSO download cache")
-    run.add_argument("--methods", type=_csv, default=("instantmesh", "neus"))
+    run.add_argument("--methods", type=_csv, default=("instantmesh", "neus"), help="of: instantmesh, neus, redraw")
+    run.add_argument("--texture", action="store_true", help="also bake and score the textures")
     run.add_argument("--objects", type=int, default=30, help="size of the hashed GSO subset")
     run.add_argument("--names", type=_csv, default=None, help="explicit GSO model names instead of the subset")
     run.add_argument("--oracle", action="store_true", help="also reconstruct from ground-truth renders of the views")
@@ -76,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         eval_views=args.eval_views,
         seed=args.seed,
         retry_failed=args.retry_failed,
+        texture=args.texture,
         save_meshes=not args.no_meshes,
     )
     backend = _backend(args, need_diffusion=cfg.generated)
@@ -93,19 +95,20 @@ def _backend(args, need_diffusion: bool):
     from ..core.config import Settings
 
     s = Settings()
+    needs_lrm = bool({"instantmesh", "redraw"} & set(args.methods))
     backend = MultiViewBackend(
         s.zero123pp_model,
         s.zero123pp_pipeline,
         args.device,
         unet=s.zero123pp_unet,
         instantmesh_variant=args.instantmesh_variant,
-        preload_instantmesh="instantmesh" in args.methods,
+        preload_instantmesh=needs_lrm,
         low_vram=s.low_vram,
         instantmesh_grid_res=args.grid_res or s.instantmesh_grid_res,
     )
     if need_diffusion:
         backend.load()
-    elif "instantmesh" in args.methods:
+    elif needs_lrm:
         backend.lrm.load()
     return backend
 

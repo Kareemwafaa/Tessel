@@ -3,6 +3,7 @@
 scikit-image>=0.22
 fast-simplification>=0.1.7   # mesh cleanup tests
 xatlas>=0.0.9                # texture baking tests
+diffusers==0.20.2           # the sampler used by the redraw tests (no weights)
 transformers==4.35.2         # InstantMesh smoke test (tiny random model, no weights)
 huggingface-hub>=0.19,<0.26
 einops>=0.7

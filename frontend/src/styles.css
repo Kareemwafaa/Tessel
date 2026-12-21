@@ -301,8 +301,8 @@ app-page-sections h2 { font-size: clamp(32px, 3.6vw, 52px); }
   .link-form input { flex: none; }
   .options { flex-direction: column; }
   .choice { display: flex; }
-  .choice label { flex: 1; }
-  .choice label > span { flex: 1; }
+  .choice label { flex: 1; min-width: 0; }
+  .choice label > span { flex: 1; padding: 8px 10px; white-space: normal; }
   .toggle { flex-direction: row; justify-content: space-between; align-items: center; }
   .toggle > span:first-child { margin: 0; }
   .toggle .switch { margin: 0; }
