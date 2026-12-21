@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ContactShadow } from './contact-shadow';
+import { retry } from './retry';
 import { StudioSubject, Surface } from './studio-types';
 
 const EXAMPLE_URL = 'studio/example.glb';
@@ -17,6 +18,8 @@ const HEIGHT = 1.55;
 /** The backend tiles the views 2 across and 3 down (Zero123++'s canvas). */
 const GRID_COLS = 2;
 const GRID_ROWS = 3;
+/** Pause before asking for the views again when they did not arrive. */
+const VIEWS_RETRY_MS = 3000;
 
 interface Pose {
   azimuth: number;
@@ -116,21 +119,33 @@ export class StudioScene {
       this.key.intensity = subject.kind === 'model' ? 1.13 : 2.5;
     } else {
       const photoUrl = subject.kind === 'photo' ? subject.url : subject.photo;
-      const gridUrl = subject.kind === 'views' ? subject.grid : null;
-      const [photo, grid] = await Promise.all([
-        photoUrl ? loadBitmap(photoUrl, load.signal) : null,
-        // The views are a bonus: if they cannot be fetched, the frames stay blank.
-        gridUrl ? loadBitmap(gridUrl, load.signal).catch(() => null) : null,
-      ]);
+      const photo = photoUrl ? await loadBitmap(photoUrl, load.signal) : null;
       if (stale()) return null;
       this.clear();
-      next = subject.kind === 'photo' ? this.buildPhoto(photo!) : this.buildViews(photo, grid);
+      next = subject.kind === 'photo' ? this.buildPhoto(photo!) : this.buildViews(photo, null);
+      if (subject.kind === 'views' && subject.grid)
+        void this.fillViews(photo, subject.grid, load.signal);
     }
 
     this.current = subject;
     this.subject.add(next);
     this.frameSubject();
     return triangles;
+  }
+
+  /** Puts the six views in their frames, which stay blank until the views have been downloaded. */
+  private async fillViews(photo: HTMLCanvasElement | null, url: string, signal: AbortSignal) {
+    // The address does not change while a job runs, so nothing else would ask for it again.
+    const grid = await retry(
+      () => loadBitmap(url, signal),
+      signal,
+      VIEWS_RETRY_MS,
+      (err) => console.warn('Could not load the six views, trying again.', err),
+    );
+    if (!grid || signal.aborted) return;
+    this.clear();
+    this.subject.add(this.buildViews(photo, grid));
+    this.invalidate();
   }
 
   setSurface(left: Surface) {
