@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService, normalizeApiUrl } from './api.service';
+import { ApiService, localDefault, normalizeApiUrl } from './api.service';
 
 describe('normalizeApiUrl', () => {
   it('keeps http(s) URLs and drops trailing slashes', () => {
@@ -77,6 +77,20 @@ describe('ApiService backend URL', () => {
     expect(api.source()).toBe('custom');
     expect(localStorage.getItem('tessel.apiUrl')).toBe('https://demo.trycloudflare.com');
     expect(location.search).toBe('?job=42');
+  });
+
+  it('looks for a server on this computer only when the page comes from it', () => {
+    expect(localDefault('localhost')).toBe('http://localhost:8000');
+    expect(localDefault('127.0.0.1')).toBe('http://localhost:8000');
+    expect(localDefault('kareemwafaa.github.io')).toBeNull();
+  });
+
+  it('asks nobody when there is no backend to ask', async () => {
+    const api = TestBed.inject(ApiService);
+    vi.spyOn(api, 'defaultUrl').mockResolvedValue(null);
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    expect(await api.health()).toBe(false);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it('uses the URL saved in this browser', () => {

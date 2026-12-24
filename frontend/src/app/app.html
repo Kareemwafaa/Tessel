@@ -417,14 +417,16 @@
     <p class="dialog-status" aria-live="polite" [attr.data-state]="serverTest()">
       {{
         linkStatus() ||
-          'Now using ' + (apiUrl() ?? '…') + (apiSource() === 'default' ? ' (default)' : '')
+          (apiUrl()
+            ? 'Now using ' + apiUrl() + (apiSource() === 'default' ? ' (default)' : '')
+            : 'No link yet.')
       }}
     </p>
 
     <div class="dialog-actions">
       @if (apiSource() === 'custom') {
         <button type="button" class="text-button" (click)="useDefaultServer()">
-          Use the default
+          Remove this link
         </button>
       }
       <span class="spacer"></span>

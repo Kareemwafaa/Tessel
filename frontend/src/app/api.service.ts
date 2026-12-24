@@ -12,7 +12,10 @@ import { Injectable, signal } from '@angular/core';
 //   1. ?api=https://... in the page address (saved, then removed from the address)
 //   2. the URL saved in this browser (set from the "Server" dialog)
 //   3. "apiUrl" in /config.json, deployment-wide default
-//   4. http://localhost:8000
+//   4. http://localhost:8000, only when the page itself is served from this computer.
+//      Anywhere else, asking for it makes browsers show visitors a warning about
+//      access to their local devices (Chrome's Local Network Access prompt).
+// With none of these there is no backend until the visitor pastes a link.
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 
@@ -84,7 +87,7 @@ export class ApiService {
   readonly baseUrl = signal<string | null>(null);
   /** Where baseUrl came from: the page address or this browser ("custom"), or the deployment default. */
   readonly source = signal<'custom' | 'default'>('default');
-  private defaultUrlPromise?: Promise<string>;
+  private defaultUrlPromise?: Promise<string | null>;
 
   constructor() {
     const fromQuery = normalizeApiUrl(new URLSearchParams(location.search).get(QUERY_PARAM));
@@ -101,12 +104,15 @@ export class ApiService {
     }
   }
 
-  /** The deployment default from config.json (or localhost). */
-  defaultUrl(): Promise<string> {
+  /** The deployment default from config.json, or localhost for a page opened from this computer. */
+  defaultUrl(): Promise<string | null> {
     this.defaultUrlPromise ??= fetch('config.json', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}))
-      .then((cfg: { apiUrl?: string }) => normalizeApiUrl(cfg.apiUrl) ?? DEFAULT_API_URL);
+      .then(
+        (cfg: { apiUrl?: string }) =>
+          normalizeApiUrl(cfg.apiUrl) ?? localDefault(location.hostname),
+      );
     return this.defaultUrlPromise;
   }
 
@@ -118,13 +124,16 @@ export class ApiService {
     this.baseUrl.set(clean ?? (await this.defaultUrl()));
   }
 
+  /** Fails like an unreachable server when there is no backend to talk to. */
   private async apiUrl(): Promise<string> {
     const current = this.baseUrl();
     if (current) return current;
     const fallback = await this.defaultUrl();
     // A custom URL may have been set while config.json was loading.
     if (!this.baseUrl()) this.baseUrl.set(fallback);
-    return this.baseUrl()!;
+    const url = this.baseUrl();
+    if (!url) throw new TypeError('No backend chosen');
+    return url;
   }
 
   /** True if the backend (the current one, or `base`) answers /health within a few seconds. */
@@ -192,6 +201,10 @@ export class ApiService {
     if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
     return new Blob([await res.blob()], { type: 'model/gltf-binary' });
   }
+}
+
+export function localDefault(pageHost: string): string | null {
+  return THIS_COMPUTER.test(pageHost) ? DEFAULT_API_URL : null;
 }
 
 /** Runs `work`, and fails like a dropped connection (TypeError) if it takes longer than `ms`. */
