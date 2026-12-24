@@ -110,7 +110,8 @@ rotation angle, translation) are also in `results.jsonl`.
 - `comparison.jpg` shows the photo, each result and the real object side by side, front and back.
 - **Is the judge any good?** The mode decides by itself, from the photo alone, whether to keep a
   round. Every round's own score is stored next to its true Chamfer distance (`rounds` in
-  `results.jsonl`), and the report says how often the choice agreed with the scan.
+  `results.jsonl`), and the report says how often the choice agreed with the scan. It also says
+  whether the redraws helped, kept or not, and which part of the score pointed the right way.
 
 ## Sanity checks
 

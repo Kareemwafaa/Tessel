@@ -334,9 +334,35 @@ def test_the_benchmark_compares_it_on_the_same_views(tmp_path, monkeypatch):
     rounds = looped["rounds"]
     assert [r["kept"] for r in rounds][:2] == [False, True]
     assert rounds[0]["chamfer"] == pytest.approx(plain["aligned"]["chamfer"], rel=0.1)
+    assert rounds[0]["moved_from_first"] < rounds[1]["moved_from_first"]
+    assert rounds[0]["views_changed"] == 0 < rounds[1]["views_changed"]
+    # The second mesh is right, so it fits the first (wrong) views worse and its own as well as before.
+    assert rounds[1]["check"]["first_views_shape"] < rounds[0]["check"]["first_views_shape"]
+    assert (tmp_path / "objects" / "o" / "redraw_round1_views.jpg").is_file()
     md = report.markdown(rows)
     assert "Check and redraw" in md and "Front PSNR" in md
     assert "agreed with the scan on 1/1" in md
     sheet = report.comparison_sheet(rows, tmp_path, cell=50)  # photo, then front and back of 2 methods + scan
     assert sheet.size == (7 * 50, 24 + 50) and np.asarray(sheet)[24:, 50:].min() < 100
     assert trimesh.load(tmp_path / "objects" / "o" / "redraw_generated.glb", force="mesh").visual.kind == "texture"
+
+
+def test_the_report_says_which_part_of_the_score_knows_better():
+    rows = []
+    for i in range(8):
+        gain = 0.01 * (i - 3.5)  # half the redraws help
+        rounds = [
+            {"round": 0, "kept": True, "chamfer": 0.1, "check": {"total": 0.9, "views_shape": 0.9}},
+            {
+                "round": 1,
+                "kept": False,
+                "chamfer": 0.1 - gain,
+                "check": {"total": 0.9 - gain, "views_shape": 0.9 + gain},
+            },
+        ]
+        rows.append({"object": f"o{i}", "method": "redraw", "views": "generated", "status": "ok", "rounds": rounds})
+    md = report.markdown(rows)
+    assert "closer to the scan than the first model on 4/8 objects" in md
+    assert "| Total score (what the loop uses) | 0/8 | -1.00 |" in md
+    assert "| Outline in the round's own views | 8/8 | +1.00 |" in md
+    assert "Outline in the first views" not in md  # results from before that was recorded still work

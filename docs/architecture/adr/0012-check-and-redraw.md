@@ -61,6 +61,29 @@ In a test on a synthetic object with perfect geometry, painting raised the front
   objects other than the 30 benchmark objects.
 - The mode needs a cut-out. Without background removal it behaves like InstantMesh.
 
+## Update, 2026-12-24: what the score can see
+
+In the first GPU run, all four redraws on the first two objects were rejected, with gains of 0.002 or
+less against the 0.003 needed. To see what such a number means, the score was measured on three
+synthetic objects with a known error, and again with that error completely fixed:
+
+| Error | Score gained by fixing it (box, bottle, blob) |
+| --- | --- |
+| Bump on the outline the photo shows | +0.031, +0.032, +0.025 |
+| Bump on the front | +0.006, +0.013, +0.003 |
+| Depth squashed to 75% | +0.001, +0.002, +0.002 |
+| Bump on the back | -0.001, +0.003, -0.000 |
+
+So the score sees outlines, and hardly sees depth or the back. The photo contains little about them,
+and the solved camera moves to hide part of the rest. Both real objects already matched the photo's
+outline at 0.98, which leaves the errors the score is blind to.
+
+A lower threshold is not the answer: there, fixing an error can lower the score, so it would accept
+good and bad redraws alike. Whether the redraws help, and whether another signal (agreement with the
+round's own views, or with the first ones) knows it, has to come from real runs. The benchmark
+now reports both. Until then the threshold stays, and on objects like these the mode returns
+InstantMesh's shape with the photo painted on.
+
 ## Related work
 
 Feeding a 3D reconstruction back into the diffusion model is an active idea: Ouroboros3D, Cycle3D

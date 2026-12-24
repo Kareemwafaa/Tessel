@@ -190,6 +190,72 @@ def markdown(rows: list[dict], config: dict | None = None) -> str:
     return "\n".join(lines + notes) + "\n"
 
 
+# What each part of the redraw loop's score compares (photo_check.Score, runner._score_rounds).
+CHECK_LABELS = {
+    "total": "Total score (what the loop uses)",
+    "photo_shape": "Outline in the photo",
+    "photo_color": "Colours in the photo",
+    "views_shape": "Outline in the round's own views",
+    "views_color": "Colours in the round's own views",
+    "first_views_shape": "Outline in the first views",
+    "first_views_color": "Colours in the first views",
+}
+
+
+def _round_notes(runs: list[list[dict]]) -> list[str]:
+    """Two questions, answered for every redraw, kept or not: did it help, and which part of the
+    score would have known?"""
+    out = []
+    pairs = [(run[0], r) for run in runs for r in run[1:]]
+    floor = [run[0]["moved_from_first"] for run in runs if "moved_from_first" in run[0]]
+    for index in sorted({r["round"] for _, r in pairs}):
+        change = np.array([r["chamfer"] - a["chamfer"] for a, r in pairs if r["round"] == index])
+        moved = [r["moved_from_first"] for _, r in pairs if r["round"] == index and "moved_from_first" in r]
+        out.append(
+            f"- Round {index}, kept or not, was closer to the scan than the first model on "
+            f"{int((change < 0).sum())}/{len(change)} objects (mean Chamfer change {change.mean():+.4f}"
+            f"{_signed_rank(change)})."
+            + (
+                f" It moved the surface by {np.mean(moved):.4f} on average (sampling noise: {np.mean(floor):.4f})."
+                if moved and floor
+                else ""
+            )
+        )
+    if len(pairs) < 5:
+        return out
+    better = np.array([a["chamfer"] - r["chamfer"] for a, r in pairs])
+    table = ["", "| Part of the score | Right direction | Rank correlation |", "|---|---:|---:|"]
+    for key, label in CHECK_LABELS.items():
+        if not all(key in a["check"] and key in r["check"] for a, r in pairs):
+            continue
+        rise = np.array([r["check"][key] - a["check"][key] for a, r in pairs])
+        right = int((np.sign(rise) == np.sign(better)).sum())
+        table.append(f"| {label} | {right}/{len(pairs)} | {_spearman(rise, better)} |")
+    return [
+        *out,
+        *table,
+        "",
+        "Right direction: how often that part of the score rose when the model got closer to the scan and fell "
+        "when it got further away. Half is a coin toss. Rounds of one object are not independent.",
+    ]
+
+
+def _signed_rank(change: np.ndarray) -> str:
+    if len(change) < 5 or not np.any(change):
+        return ""
+    from scipy.stats import wilcoxon
+
+    return f", Wilcoxon signed-rank p = {float(wilcoxon(change).pvalue):.2g}"
+
+
+def _spearman(a: np.ndarray, b: np.ndarray) -> str:
+    if np.ptp(a) == 0 or np.ptp(b) == 0:
+        return "–"
+    from scipy.stats import spearmanr
+
+    return f"{float(spearmanr(a, b)[0]):+.2f}"
+
+
 def _judge_note(rows: list[dict]) -> list[str]:
     """Does the redraw loop choose well? It never sees the scan, only the photo."""
     runs = [r["rounds"] for r in rows if r["method"] == "redraw" and r.get("status") == "ok" and r.get("rounds")]
@@ -201,7 +267,7 @@ def _judge_note(rows: list[dict]) -> list[str]:
     return [
         f"- Check and redraw changed the model on {changed}/{len(runs)} objects. Of the rounds it could choose from, "
         f"its choice agreed with the scan on {right}/{len(tried)} (the kept round had the lowest Chamfer distance)."
-    ]
+    ] + _round_notes(runs)
 
 
 def write_csv(rows: list[dict], path: Path) -> None:

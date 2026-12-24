@@ -40,7 +40,7 @@ import trimesh
 from PIL import Image
 
 from ..backends.base import PHOTO_METHODS, GenerateOptions
-from ..pipeline import cameras, multiview, segmentation
+from ..pipeline import cameras, multiview, photo_check, redraw, segmentation
 from . import align, gso, metrics, render
 
 log = logging.getLogger(__name__)
@@ -349,7 +349,7 @@ def _reconstruct_and_score(cfg, backend, ctx, name, method, src, view_arr, mask_
         if cfg.texture:
             extra["front"] = _front_metrics(cfg, ctx, aligned, out_dir / "objects" / name, method, src)
         if recon is not None and recon.rounds:
-            extra["rounds"] = _score_rounds(cfg, ctx, recon)
+            extra["rounds"] = _score_rounds(cfg, ctx, recon, out_dir / "objects" / name)
         score_s = time.perf_counter() - t0
     except Exception as exc:
         log.exception("%s / %s / %s failed", name, method, src)
@@ -403,27 +403,50 @@ def _save(path: Path, rgb: np.ndarray) -> None:
     Image.fromarray((rgb * 255 + 0.5).astype(np.uint8)).save(path)
 
 
-def _score_rounds(cfg: BenchConfig, ctx: _ObjectContext, recon) -> list[dict]:
+def _score_rounds(cfg: BenchConfig, ctx: _ObjectContext, recon, obj_dir: Path) -> list[dict]:
     """The redraw loop's own score of each round next to the true error, which it never sees:
-    does agreeing with the photo really mean a better shape?"""
-    out, best = [], 0
-    for i, r in enumerate(recon.rounds):
-        if r.mesh is recon.mesh:
-            best = i
+    does agreeing with the photo really mean a better shape? Also how far each round moved from
+    the first, so "the redraw changed nothing" and "the score did not notice" can be told apart."""
+    out, first = [], recon.rounds[0]
+    first_points = metrics.sample_surface(first.mesh, cfg.n_points, seed=cfg.seed)
+    poses = cameras.zero123pp_cameras(first.views.shape[1])
+    for r in recon.rounds:
         scores, _ = score(r.mesh, ctx.gt, ctx.gt_sample, cfg, [], [])
+        verts = np.asarray(r.mesh.vertices, dtype=np.float64)
+        # The loop scores a mesh against the views it was built from. The first views are the
+        # same yardstick for every round.
+        on_first = photo_check.score_mesh(
+            verts,
+            np.asarray(r.mesh.faces),
+            redraw.unit_colors(r.colors, len(verts)),
+            r.fit,
+            first.views,
+            first.masks,
+            poses,
+        )
+        points = metrics.sample_surface(r.mesh, cfg.n_points, seed=cfg.seed + 2)
         out.append(
             {
                 "round": r.index,
-                "check": r.score.to_dict(),
+                "kept": r.mesh is recon.mesh,
+                "check": {
+                    **r.score.to_dict(),
+                    "first_views_shape": on_first.views_shape,
+                    "first_views_color": on_first.views_color,
+                },
+                "camera_azimuth": r.fit.camera.azimuth,
                 "camera_elevation": r.fit.camera.elevation,
                 "redrawn_share": r.redrawn_share,
                 "seconds": r.seconds,
                 "chamfer": scores["aligned"]["chamfer"],
                 "fscore@0.1": scores["aligned"].get("fscore@0.1"),
+                # In the pipeline's own units, not aligned: both meshes share one frame.
+                "moved_from_first": metrics.geometry_metrics(points, first_points)["chamfer"],
+                "views_changed": float((np.abs(r.views - first.views).max(-1) > 0.05).mean()),
             }
         )
-    for i, r in enumerate(out):
-        r["kept"] = i == best
+        grid = [Image.fromarray((v * 255 + 0.5).astype(np.uint8)) for v in r.views]
+        multiview.make_grid(grid).save(obj_dir / f"redraw_round{r.index}_views.jpg", quality=88)
     return out
 
 
