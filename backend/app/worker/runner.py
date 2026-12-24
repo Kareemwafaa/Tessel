@@ -35,6 +35,7 @@ from ..backends.base import GenerateOptions, MeshBackend
 from ..container import Container
 from ..core.errors import JobError, JobTimeout, classify
 from ..core.logging import get_logger
+from ..db.models import Job
 from ..jobqueue.base import Message, backoff_delay
 from .pipeline import RESULT_FILE, VIEWS_FILE, run_pipeline
 
@@ -142,6 +143,12 @@ class Worker:
             log.info("duplicate_or_orphan_message_skipped", job_id=msg.job_id, status=getattr(job, "status", None))
             await q.ack(msg)
             return
+        if job.status == "running" and await self._running_elsewhere(job):
+            # The reconciler enqueues a job again after a long wait in line, so two messages can
+            # exist. Look again later instead of acking: this one still helps if that worker dies.
+            log.info("job_already_running_message_deferred", job_id=msg.job_id, other_worker=job.worker_id)
+            await q.retry(msg, self.s.visibility_timeout_s)
+            return
         if job.attempts >= job.max_attempts:
             # Every allowed attempt was started and none recorded an outcome: the
             # job keeps killing its worker (a poison message). Stop redelivering it.
@@ -155,6 +162,7 @@ class Worker:
         structlog.contextvars.bind_contextvars(job_id=msg.job_id, attempt=attempt, worker_id=self.worker_id)
         self.current_job, self._idle = msg.job_id, asyncio.Event()
         lease = asyncio.create_task(self._renew_lease(msg))
+        await self._beat()  # tells the other workers who has this job
         started = time.monotonic()
         try:
             await self.c.bus.publish(msg.job_id, {"type": "status", "status": "running", "attempt": attempt})
@@ -172,6 +180,15 @@ class Worker:
             self.current_job = None
             self._idle.set()
             structlog.contextvars.unbind_contextvars("job_id", "attempt", "worker_id")
+
+    async def _running_elsewhere(self, job: Job) -> bool:
+        """Another live worker is on this job. A dead one's heartbeat expires before its lease does."""
+        if job.worker_id == self.worker_id:
+            return False
+        return any(
+            w.get("worker_id") == job.worker_id and w.get("current_job") == str(job.id)
+            for w in await self.c.bus.workers()
+        )
 
     async def _execute(self, job_id: str, input_key: str, options: GenerateOptions) -> tuple[str, Optional[str]]:
         loop = asyncio.get_running_loop()
