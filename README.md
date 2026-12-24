@@ -147,8 +147,26 @@ network) and references are in [backend/README.md](backend/README.md#the-theory-
 
 ## Results
 
-On a free Kaggle T4, a photo of a mug became a textured 1.6 MB mesh in 1 min 19 s with the default
-method.
+Three real results with the default settings. Everything after the first column comes from that one
+photo.
+
+| Photo | Six generated views | Model, side in the photo | Model, from behind |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/media/results/rubber-duck-photo.webp" alt="Photo of a rubber duck" width="200"> | <img src="docs/media/results/rubber-duck-views.webp" alt="Six generated views of the rubber duck" width="200"> | <img src="docs/media/results/rubber-duck-front.webp" alt="3D model of the rubber duck, seen from the side in the photo" width="200"> | <img src="docs/media/results/rubber-duck-back.webp" alt="3D model of the rubber duck, seen from behind" width="200"> |
+| <img src="docs/media/results/sneaker-photo.webp" alt="Photo of a sneaker" width="200"> | <img src="docs/media/results/sneaker-views.webp" alt="Six generated views of the sneaker" width="200"> | <img src="docs/media/results/sneaker-front.webp" alt="3D model of the sneaker, seen from the side in the photo" width="200"> | <img src="docs/media/results/sneaker-back.webp" alt="3D model of the sneaker, seen from behind" width="200"> |
+| <img src="docs/media/results/toy-car-photo.webp" alt="Photo of a toy car" width="200"> | <img src="docs/media/results/toy-car-views.webp" alt="Six generated views of the toy car" width="200"> | <img src="docs/media/results/toy-car-front.webp" alt="3D model of the toy car, seen from the side in the photo" width="200"> | <img src="docs/media/results/toy-car-back.webp" alt="3D model of the toy car, seen from behind" width="200"> |
+
+These are good cases: the photos were chosen because the background came off cleanly. Each model is
+the only one made from its photo, not the best of several. For a fair measure, see the
+[benchmark](#accuracy-benchmark) below.
+
+<sub>Photos by Nataniel Ruiz (duck, sneaker) and Varun Jampani (car), from the
+[DreamBooth dataset](https://huggingface.co/datasets/google/dreambooth),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The photos are resized; the views and 3D
+models are made from them.</sub>
+
+**Speed:** on a free Kaggle T4, a photo of a mug became a textured 1.6 MB mesh in 1 min 19 s with the
+default method.
 
 ### Accuracy benchmark
 
