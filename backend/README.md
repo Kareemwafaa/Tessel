@@ -15,7 +15,7 @@ flowchart LR
     C -->|6 views| R{"4-5. Reconstruction"}
     R -->|default| IM["InstantMesh<br/>DINO + triplane transformer<br/>+ FlexiCubes"]
     R -->|classic| NS["NeuS fit<br/>+ marching cubes"]
-    IM --> CL["6. Cleanup<br/>floaters, holes, Taubin,<br/>QEM decimation"]
+    IM --> CL["6. Cleanup<br/>floaters, holes, smoothing,<br/>QEM decimation"]
     NS --> CL
     CL --> TX["7. Texture baking<br/>xatlas UVs + projection<br/>of the 6 views"]
     TX --> G[.glb]
@@ -29,7 +29,7 @@ flowchart LR
 | 4-5 | `app/pipeline/instantmesh.py` | **Default.** InstantMesh LRM: views + cameras to triplane to FlexiCubes mesh, one forward pass |
 | 4 | `app/pipeline/neus.py` | Classic: NeuS neural SDF, multi-resolution grid encoding, unbiased volume rendering |
 | 5 | `app/pipeline/reconstruct.py`, `meshing.py` | Classic: per-object optimisation (RGB, silhouette, Eikonal), marching cubes |
-| 6 | `app/pipeline/postprocess.py` | Floater removal, hole filling, Taubin smoothing, quadric decimation |
+| 6 | `app/pipeline/postprocess.py` | Floater removal, hole filling, Laplacian smoothing, quadric decimation |
 | 7 | `app/pipeline/texturing.py`, `raster.py` | UV unwrap, visibility-aware projective texturing, seam padding, glTF export |
 
 Why InstantMesh is the default, with its theory, is in
@@ -210,9 +210,9 @@ clear `empty_mesh` error instead of a fake result.
 ### 8. Cleanup and texture baking
 
 `postprocess.py`: drop floaters, close holes up to 200 edges (fan around the
-centroid, wound to match its neighbours), **Taubin smoothing** (λ = 0.5,
-μ = −0.53: a shrink step and an inflate step together form a low-pass filter,
-so bumps disappear but the volume does not), then **quadric error metric
+centroid, wound to match its neighbours), **Laplacian smoothing** (a few
+steps of 0.5 and 0.53, which remove small bumps and shrink the object slightly:
+about 1% of the volume of a mug, up to 4% for thin rods), then **quadric error metric
 decimation** to 40k faces (each edge collapse is chosen to minimise the summed
 squared distance to the original faces' planes).
 
@@ -472,7 +472,6 @@ All settings are environment variables (`app/core/config.py` has the full list).
 - Lorensen & Cline, *Marching Cubes: A High Resolution 3D Surface Construction Algorithm*, SIGGRAPH 1987.
 - Hong et al., *LRM: Large Reconstruction Model for Single Image to 3D*, ICLR 2024.
 - Shen et al., *Flexible Isosurface Extraction for Gradient-Based Mesh Optimization* (FlexiCubes), SIGGRAPH 2023.
-- Taubin, *A Signal Processing Approach to Fair Surface Design*, SIGGRAPH 1995.
 - Garland & Heckbert, *Surface Simplification Using Quadric Error Metrics*, SIGGRAPH 1997.
 - Qin et al., *U²-Net: Going Deeper with Nested U-Structure for Salient Object Detection*, Pattern Recognition 2020.
 - Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, SIGGRAPH 2023.

@@ -33,7 +33,7 @@ flowchart LR
     E -->|default| F["InstantMesh<br/>sparse-view LRM + FlexiCubes"]
     E -->|check and redraw| R["InstantMesh, compared with the photo;<br/>disputed areas drawn again"]
     E -->|classic| G["NeuS fit<br/>+ marching cubes"]
-    F --> H["Cleanup<br/>holes, Taubin, QEM decimation"]
+    F --> H["Cleanup<br/>holes, smoothing, QEM decimation"]
     G --> H
     H --> I["Texture baking<br/>project the 6 views"]
     I --> J[".glb mesh"]
@@ -64,7 +64,8 @@ bash scripts/setup_gpu_env.sh                       # pinned env in /tmp/tessel-
 /tmp/tessel-env/bin/python scripts/serve_public.py --no-tunnel
 ```
 
-The API is then on `http://127.0.0.1:8000` (interactive docs at `/docs`). Drop `--no-tunnel` to
+The API is then on `http://127.0.0.1:8000` (interactive docs at `/docs`). To use it, paste that
+address into the web app. Drop `--no-tunnel` to
 also get a public URL.
 
 No GPU? You can still run the API with a stand-in model that returns a cube:
@@ -130,9 +131,9 @@ imagines the missing views, then rebuilds the surface from them:
      photo better. Then it paints the photo itself onto the side it shows. It has **not
      been shown to beat the default**, which is why InstantMesh stays the default;
      [`notebooks/tessel_head_to_head.ipynb`](notebooks/tessel_head_to_head.ipynb) compares the two. The reasoning is in [ADR 0012](docs/architecture/adr/0012-check-and-redraw.md).
-3. **Clean up.** Floaters are removed, small holes closed, the surface Taubin-smoothed (a low-pass
-   filter that does not shrink the object) and simplified with quadric error metrics to ~40k
-   triangles, which keeps detail where the surface curves and makes the file about 10x smaller.
+3. **Clean up.** Floaters are removed, small holes closed, the surface smoothed with a few
+   Laplacian steps (which remove small bumps and shrink the object very slightly) and simplified
+   with quadric error metrics to ~40k triangles, which keeps detail where the surface curves and makes the file about 10x smaller.
 4. **Texture.** The mesh is UV-unwrapped (xatlas) and every texel is coloured by projecting it into
    the six views, using a z-buffer for visibility and weighting each view by `max(0, n·d)¹²`, so the
    camera that sees the surface most head-on wins. Unseen texels fall back to the model's colour.
@@ -261,7 +262,6 @@ Diagrams, the failure-handling table and the design decision records are in
 - Li et al., *Neuralangelo: High-Fidelity Neural Surface Reconstruction*, CVPR 2023.
 - Gropp et al., *Implicit Geometric Regularization for Learning Shapes*, ICML 2020.
 - Lorensen & Cline, *Marching Cubes*, SIGGRAPH 1987.
-- Taubin, *A Signal Processing Approach to Fair Surface Design*, SIGGRAPH 1995.
 - Garland & Heckbert, *Surface Simplification Using Quadric Error Metrics*, SIGGRAPH 1997.
 - Downs et al., *Google Scanned Objects: A High-Quality Dataset of 3D Scanned Household Items*, ICRA 2022.
 - Knapitsch et al., *Tanks and Temples: Benchmarking Large-Scale Scene Reconstruction* (F-score), SIGGRAPH 2017.

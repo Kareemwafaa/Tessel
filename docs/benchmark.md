@@ -47,7 +47,7 @@ For each object:
    to both methods**. Each object is then its own control, so the comparison isolates the
    reconstruction step.
 4. **Reconstruct and clean up** with the app's own code (`MultiViewBackend.reconstruct_views`,
-   including floater removal, hole filling, Taubin smoothing and decimation to 40k faces). Texture
+   including floater removal, hole filling, Laplacian smoothing and decimation to 40k faces). Texture
    baking is skipped: it does not change the geometry.
 5. **Align.** A single photo does not fix an object's size or distance, so a prediction is only
    defined up to a similarity transform (rotation, translation, scale). Both meshes are normalised
