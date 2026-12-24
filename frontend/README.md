@@ -45,7 +45,7 @@ npx ng test --watch=false
 | Call | Used for |
 | --- | --- |
 | `POST /generate` (multipart `image`, `remove_background`, `mc_resolution`) | starts a job, returns `{job_id}` |
-| `GET /jobs/{job_id}` every 2.5 s | status, `progress` 0..1, optional `stage` (segmenting, multiview, segmenting_views, reconstructing, meshing, texturing), `error`; up to 5 transient failures are retried |
+| `GET /jobs/{job_id}` every 2.5 s | status, `progress` 0..1, optional `stage` (segmenting, multiview, segmenting_views, reconstructing, redrawing, meshing, texturing), `error`; up to 5 transient failures are retried |
 | `GET /health` every 30 s | the GPU status in the top bar |
 | `GET {views_url}` | the six generated views, 2 across and 3 down, shown while the mesh is built |
 | `GET /jobs/{job_id}/result` | the `.glb`, fetched once and reused for the viewer and the download |
