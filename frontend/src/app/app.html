@@ -32,7 +32,7 @@
         [spin]="spin()"
         [label]="studioLabel()"
         (shown)="onShown($event)"
-        (failed)="onStudioFailed()"
+        (failed)="onStudioFailed($event)"
       />
     }
 
@@ -197,6 +197,7 @@
               spellcheck="false"
               placeholder="https://example.trycloudflare.com"
               [value]="serverDraft()"
+              (focus)="$any($event.target).select()"
               (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')"
             />
             <button
@@ -217,7 +218,7 @@
       @case ('ready') {
         <div class="file">
           @if (preview(); as src) {
-            <img class="thumb" [src]="src" alt="Your photo" />
+            <img class="thumb" [src]="src" alt="Your photo" (error)="onPreviewFailed($event)" />
           }
           <div>
             <b>{{ file()?.name }}</b>
@@ -361,8 +362,11 @@
                 Change settings
               </button>
               <button type="button" class="go" (click)="generate()">Try again</button>
+            } @else if (canResume()) {
+              <button type="button" class="text-button" (click)="browse()">Choose a photo</button>
+              <button type="button" class="go" (click)="generate()">Try again</button>
             } @else {
-              @if (file()) {
+              @if (canGoBack()) {
                 <button type="button" class="text-button" (click)="dismissError()">Back</button>
               }
               <button type="button" class="go" (click)="browse()">Choose a photo</button>
@@ -405,6 +409,7 @@
         spellcheck="false"
         placeholder="https://example.trycloudflare.com"
         [value]="serverDraft()"
+        (focus)="$any($event.target).select()"
         (input)="serverDraft.set($any($event.target).value); serverTest.set('idle')"
       />
     </label>

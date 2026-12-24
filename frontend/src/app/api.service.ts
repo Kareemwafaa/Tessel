@@ -27,6 +27,7 @@ export interface Job {
   viewsUrl: string | null;
   error: string | null;
   createdAt: number | null;
+  finishedAt: number | null;
 }
 
 /** How the generated views become a mesh. */
@@ -54,14 +55,23 @@ const STORAGE_KEY = 'tessel.apiUrl';
 const LEGACY_STORAGE_KEY = 'facet.apiUrl';
 const QUERY_PARAM = 'api';
 const HEALTH_TIMEOUT_MS = 8000;
+/** A status check is tiny; with no answer by then the connection is dead, not slow. */
+const JOB_TIMEOUT_MS = 15000;
+const THIS_COMPUTER = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i;
 
-/** Trims and validates a backend URL; returns null if it is not http(s). */
+/**
+ * Trims and validates a backend URL; returns null if it is not http(s).
+ * The notebook also prints a link to this app with the backend in ?api=; that works here too.
+ */
 export function normalizeApiUrl(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
   try {
-    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    const scheme = THIS_COMPUTER.test(value) ? 'http' : 'https';
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `${scheme}://${value}`);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const inner = url.searchParams.get(QUERY_PARAM);
+    if (inner) return normalizeApiUrl(inner);
     return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
   } catch {
     return null;
@@ -136,7 +146,11 @@ export class ApiService {
     form.append('remove_background', String(opts.removeBackground));
     if (opts.reconstructor) form.append('reconstructor', opts.reconstructor);
     if (opts.resolution) form.append('mc_resolution', String(opts.resolution));
-    const res = await fetch(`${await this.apiUrl()}/generate`, { method: 'POST', body: form, signal });
+    const res = await fetch(`${await this.apiUrl()}/generate`, {
+      method: 'POST',
+      body: form,
+      signal,
+    });
     if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
     const body = await res.json();
     const id = body.job_id ?? body.id;
@@ -145,12 +159,12 @@ export class ApiService {
   }
 
   async getJob(id: string, signal?: AbortSignal): Promise<Job> {
-    const res = await fetch(`${await this.apiUrl()}/jobs/${encodeURIComponent(id)}`, {
-      cache: 'no-store',
-      signal,
+    const url = `${await this.apiUrl()}/jobs/${encodeURIComponent(id)}`;
+    const raw = await within(JOB_TIMEOUT_MS, signal, async (signal) => {
+      const res = await fetch(url, { cache: 'no-store', signal });
+      if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+      return res.json();
     });
-    if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
-    const raw = await res.json();
     return {
       jobId: String(raw.job_id ?? raw.id ?? id),
       status: normalizeStatus(raw.status),
@@ -160,6 +174,7 @@ export class ApiService {
       viewsUrl: raw.views_url ? await this.absolute(raw.views_url) : null,
       error: raw.error ?? null,
       createdAt: parseTime(raw.created_at),
+      finishedAt: parseTime(raw.finished_at),
     };
   }
 
@@ -170,10 +185,38 @@ export class ApiService {
 
   /** Downloads the finished mesh as a Blob. */
   async fetchResult(job: Job, signal?: AbortSignal): Promise<Blob> {
-    const url = await this.absolute(job.resultUrl ?? `/jobs/${encodeURIComponent(job.jobId)}/result`);
+    const url = await this.absolute(
+      job.resultUrl ?? `/jobs/${encodeURIComponent(job.jobId)}/result`,
+    );
     const res = await fetch(url, { signal });
-    if (!res.ok) throw new Error(`Could not load the mesh (${res.status}).`);
+    if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
     return new Blob([await res.blob()], { type: 'model/gltf-binary' });
+  }
+}
+
+/** Runs `work`, and fails like a dropped connection (TypeError) if it takes longer than `ms`. */
+async function within<T>(
+  ms: number,
+  signal: AbortSignal | undefined,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    abort();
+  }, ms);
+  try {
+    return await work(ctrl.signal);
+  } catch (err) {
+    if (late && !signal?.aborted) throw new TypeError('No answer in time');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -206,7 +249,8 @@ async function errorMessage(res: Response): Promise<string> {
     const body = await res.json();
     // FastAPI puts errors in "detail" (a string, or a list of validation errors).
     if (typeof body?.detail === 'string') return body.detail;
-    if (Array.isArray(body?.detail)) return body.detail.map((d: { msg?: string }) => d.msg).join('; ');
+    if (Array.isArray(body?.detail))
+      return body.detail.map((d: { msg?: string }) => d.msg).join('; ');
   } catch {
     // not JSON
   }
