@@ -12,7 +12,10 @@ import { Injectable, signal } from '@angular/core';
 //   1. ?api=https://... in the page address (saved, then removed from the address)
 //   2. the URL saved in this browser (set from the "Server" dialog)
 //   3. "apiUrl" in /config.json, deployment-wide default
-//   4. http://localhost:8000
+//   4. http://localhost:8000, only when the page itself is served from this computer.
+//      Anywhere else, asking for it makes browsers show visitors a warning about
+//      access to their local devices (Chrome's Local Network Access prompt).
+// With none of these there is no backend until the visitor pastes a link.
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 
@@ -27,6 +30,7 @@ export interface Job {
   viewsUrl: string | null;
   error: string | null;
   createdAt: number | null;
+  finishedAt: number | null;
 }
 
 /** How the generated views become a mesh. */
@@ -54,14 +58,23 @@ const STORAGE_KEY = 'tessel.apiUrl';
 const LEGACY_STORAGE_KEY = 'facet.apiUrl';
 const QUERY_PARAM = 'api';
 const HEALTH_TIMEOUT_MS = 8000;
+/** A status check is tiny; with no answer by then the connection is dead, not slow. */
+const JOB_TIMEOUT_MS = 15000;
+const THIS_COMPUTER = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i;
 
-/** Trims and validates a backend URL; returns null if it is not http(s). */
+/**
+ * Trims and validates a backend URL; returns null if it is not http(s).
+ * The notebook also prints a link to this app with the backend in ?api=; that works here too.
+ */
 export function normalizeApiUrl(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
   try {
-    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    const scheme = THIS_COMPUTER.test(value) ? 'http' : 'https';
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `${scheme}://${value}`);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const inner = url.searchParams.get(QUERY_PARAM);
+    if (inner) return normalizeApiUrl(inner);
     return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
   } catch {
     return null;
@@ -74,7 +87,7 @@ export class ApiService {
   readonly baseUrl = signal<string | null>(null);
   /** Where baseUrl came from: the page address or this browser ("custom"), or the deployment default. */
   readonly source = signal<'custom' | 'default'>('default');
-  private defaultUrlPromise?: Promise<string>;
+  private defaultUrlPromise?: Promise<string | null>;
 
   constructor() {
     const fromQuery = normalizeApiUrl(new URLSearchParams(location.search).get(QUERY_PARAM));
@@ -91,12 +104,15 @@ export class ApiService {
     }
   }
 
-  /** The deployment default from config.json (or localhost). */
-  defaultUrl(): Promise<string> {
+  /** The deployment default from config.json, or localhost for a page opened from this computer. */
+  defaultUrl(): Promise<string | null> {
     this.defaultUrlPromise ??= fetch('config.json', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}))
-      .then((cfg: { apiUrl?: string }) => normalizeApiUrl(cfg.apiUrl) ?? DEFAULT_API_URL);
+      .then(
+        (cfg: { apiUrl?: string }) =>
+          normalizeApiUrl(cfg.apiUrl) ?? localDefault(location.hostname),
+      );
     return this.defaultUrlPromise;
   }
 
@@ -108,13 +124,16 @@ export class ApiService {
     this.baseUrl.set(clean ?? (await this.defaultUrl()));
   }
 
+  /** Fails like an unreachable server when there is no backend to talk to. */
   private async apiUrl(): Promise<string> {
     const current = this.baseUrl();
     if (current) return current;
     const fallback = await this.defaultUrl();
     // A custom URL may have been set while config.json was loading.
     if (!this.baseUrl()) this.baseUrl.set(fallback);
-    return this.baseUrl()!;
+    const url = this.baseUrl();
+    if (!url) throw new TypeError('No backend chosen');
+    return url;
   }
 
   /** True if the backend (the current one, or `base`) answers /health within a few seconds. */
@@ -136,7 +155,11 @@ export class ApiService {
     form.append('remove_background', String(opts.removeBackground));
     if (opts.reconstructor) form.append('reconstructor', opts.reconstructor);
     if (opts.resolution) form.append('mc_resolution', String(opts.resolution));
-    const res = await fetch(`${await this.apiUrl()}/generate`, { method: 'POST', body: form, signal });
+    const res = await fetch(`${await this.apiUrl()}/generate`, {
+      method: 'POST',
+      body: form,
+      signal,
+    });
     if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
     const body = await res.json();
     const id = body.job_id ?? body.id;
@@ -145,12 +168,12 @@ export class ApiService {
   }
 
   async getJob(id: string, signal?: AbortSignal): Promise<Job> {
-    const res = await fetch(`${await this.apiUrl()}/jobs/${encodeURIComponent(id)}`, {
-      cache: 'no-store',
-      signal,
+    const url = `${await this.apiUrl()}/jobs/${encodeURIComponent(id)}`;
+    const raw = await within(JOB_TIMEOUT_MS, signal, async (signal) => {
+      const res = await fetch(url, { cache: 'no-store', signal });
+      if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+      return res.json();
     });
-    if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
-    const raw = await res.json();
     return {
       jobId: String(raw.job_id ?? raw.id ?? id),
       status: normalizeStatus(raw.status),
@@ -160,6 +183,7 @@ export class ApiService {
       viewsUrl: raw.views_url ? await this.absolute(raw.views_url) : null,
       error: raw.error ?? null,
       createdAt: parseTime(raw.created_at),
+      finishedAt: parseTime(raw.finished_at),
     };
   }
 
@@ -170,10 +194,42 @@ export class ApiService {
 
   /** Downloads the finished mesh as a Blob. */
   async fetchResult(job: Job, signal?: AbortSignal): Promise<Blob> {
-    const url = await this.absolute(job.resultUrl ?? `/jobs/${encodeURIComponent(job.jobId)}/result`);
+    const url = await this.absolute(
+      job.resultUrl ?? `/jobs/${encodeURIComponent(job.jobId)}/result`,
+    );
     const res = await fetch(url, { signal });
-    if (!res.ok) throw new Error(`Could not load the mesh (${res.status}).`);
+    if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
     return new Blob([await res.blob()], { type: 'model/gltf-binary' });
+  }
+}
+
+export function localDefault(pageHost: string): string | null {
+  return THIS_COMPUTER.test(pageHost) ? DEFAULT_API_URL : null;
+}
+
+/** Runs `work`, and fails like a dropped connection (TypeError) if it takes longer than `ms`. */
+async function within<T>(
+  ms: number,
+  signal: AbortSignal | undefined,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    abort();
+  }, ms);
+  try {
+    return await work(ctrl.signal);
+  } catch (err) {
+    if (late && !signal?.aborted) throw new TypeError('No answer in time');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -206,7 +262,8 @@ async function errorMessage(res: Response): Promise<string> {
     const body = await res.json();
     // FastAPI puts errors in "detail" (a string, or a list of validation errors).
     if (typeof body?.detail === 'string') return body.detail;
-    if (Array.isArray(body?.detail)) return body.detail.map((d: { msg?: string }) => d.msg).join('; ');
+    if (Array.isArray(body?.detail))
+      return body.detail.map((d: { msg?: string }) => d.msg).join('; ');
   } catch {
     // not JSON
   }

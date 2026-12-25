@@ -15,7 +15,17 @@ import {
 import { ApiError, ApiService, JobStatus, normalizeApiUrl, Reconstructor } from './api.service';
 import { FeedbackDialog } from './feedback-dialog';
 import { FeedbackService } from './feedback.service';
-import { explain, JOB_GONE, Problem, TOO_LARGE, WRONG_TYPE } from './messages';
+import {
+  explain,
+  JOB_GONE,
+  JOB_LOST,
+  JOB_UNREACHABLE,
+  NO_GPU,
+  Problem,
+  TOO_LARGE,
+  UNREADABLE,
+  WRONG_TYPE,
+} from './messages';
 import { LINKS, PageSections } from './page-sections';
 import { Studio } from './studio/studio';
 import { sameSubject, StudioSubject, Surface } from './studio/studio-types';
@@ -29,6 +39,14 @@ const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp'];
 // Client-side guard only; the backend enforces its own limit (413).
 const MAX_BYTES = 10 * 1024 * 1024;
 
+interface Done {
+  kind: 'done';
+  jobId: string;
+  modelUrl: string;
+  size: number;
+  seconds: number;
+}
+
 type Phase =
   | { kind: 'idle' }
   | { kind: 'uploading' }
@@ -41,8 +59,9 @@ type Phase =
       viewsUrl: string | null;
     }
   | { kind: 'fetching'; jobId: string; viewsUrl: string | null }
-  | { kind: 'done'; jobId: string; modelUrl: string; size: number; seconds: number }
-  | { kind: 'error'; problem: Problem; jobId?: string };
+  | Done
+  // back: the finished model that was showing when a file was refused
+  | { kind: 'error'; problem: Problem; jobId?: string; back?: Done };
 
 // Steps shown while a job runs. All but the first two and the last match the
 // backend's "stage" field on GET /jobs/{id}.
@@ -216,6 +235,16 @@ export class App implements OnInit, OnDestroy {
       p.problem !== TOO_LARGE
     );
   });
+  /** The connection dropped during a job that may still be running. */
+  protected readonly canResume = computed(() => {
+    const p = this.phase();
+    return p.kind === 'error' && !!p.problem.connection && !!p.jobId;
+  });
+  /** A refused file can be dismissed, back to the photo or the model that was there before. */
+  protected readonly canGoBack = computed(() => {
+    const p = this.phase();
+    return this.file() !== null || (p.kind === 'error' && !!p.back);
+  });
   protected readonly busy = computed(() => {
     const k = this.phase().kind;
     return k === 'uploading' || k === 'processing' || k === 'fetching';
@@ -338,8 +367,9 @@ export class App implements OnInit, OnDestroy {
     this.reveal();
   }
 
-  protected onStudioFailed() {
-    this.studioFailed.set(true);
+  protected onStudioFailed(subject: StudioSubject) {
+    // A slow failure can arrive after something else took the subject's place.
+    if (sameSubject(subject, this.subject())) this.studioFailed.set(true);
   }
 
   /** The line sweeps across once: the mesh first, then its colour. */
@@ -446,7 +476,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onFileChange(e: Event) {
-    this.pickFile((e.target as HTMLInputElement).files?.[0]);
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    // Otherwise choosing the same file again later would not fire "change".
+    input.value = '';
+    this.pickFile(file);
   }
 
   // The whole window accepts a dropped image.
@@ -474,27 +508,43 @@ export class App implements OnInit, OnDestroy {
 
   private pickFile(f: File | undefined) {
     if (!f) return;
-    if (!ACCEPTED.includes(f.type)) {
-      this.setPhase({ kind: 'error', problem: WRONG_TYPE });
-      return;
-    }
-    if (f.size > MAX_BYTES) {
-      this.setPhase({ kind: 'error', problem: TOO_LARGE });
+    const refused = !ACCEPTED.includes(f.type) ? WRONG_TYPE : f.size > MAX_BYTES ? TOO_LARGE : null;
+    if (refused) {
+      const p = this.phase();
+      const back = p.kind === 'done' ? p : p.kind === 'error' ? p.back : undefined;
+      this.setPhase({ kind: 'error', problem: refused, back });
       return;
     }
     this.cancel();
+    setJobInUrl(null);
+    this.spin.set(false);
     this.file.set(f);
     this.setPreview(URL.createObjectURL(f));
     this.setPhase({ kind: 'idle' });
   }
 
-  protected generate() {
-    const file = this.file();
-    if (file) this.run(file);
+  /** The browser cannot decode the chosen photo, so neither could the backend. */
+  protected onPreviewFailed(e: Event) {
+    if ((e.target as HTMLImageElement).src !== this.preview() || this.panel() !== 'ready') return;
+    this.reset();
+    this.setPhase({ kind: 'error', problem: UNREADABLE });
   }
 
-  /** Uploads `file` as a new job, or resumes polling `resumeId`, until the mesh is loaded. */
-  private async run(file: File | null, resumeId?: string) {
+  protected generate() {
+    const file = this.file();
+    const p = this.phase();
+    // After a dropped connection the job may still be running: follow it instead of starting another.
+    if (p.kind === 'error' && this.canResume()) this.run(file, p.jobId);
+    else if (file) this.run(file);
+    // On short screens the settings are taller than the progress that replaces them.
+    setTimeout(() => {
+      const dock = this.dock()?.nativeElement;
+      if (dock && dock.getBoundingClientRect().top < 0) dock.scrollIntoView({ block: 'end' });
+    });
+  }
+
+  /** Uploads `file` as a new job, or follows the existing job `resumeId`, until the mesh is loaded. */
+  private async run(file: File | null, resumeId?: string): Promise<void> {
     this.cancel();
     const ctrl = new AbortController();
     this.abort = ctrl;
@@ -504,7 +554,7 @@ export class App implements OnInit, OnDestroy {
 
     try {
       let jobId: string;
-      if (file) {
+      if (file && !resumeId) {
         this.segmentStep.set(this.removeBg());
         this.view.set('colour');
         this.spin.set(false);
@@ -540,6 +590,22 @@ export class App implements OnInit, OnDestroy {
         let job;
         try {
           job = await this.api.getJob(jobId, signal);
+          if (job.status === 'succeeded') {
+            // Fetch the .glb once and reuse it for both the viewer and the download
+            // link (an <a download> pointing at another origin is ignored by browsers).
+            this.setPhase({ kind: 'fetching', jobId, viewsUrl: job.viewsUrl });
+            const glb = await this.api.fetchResult(job, signal);
+            const end = (resumeId && job.finishedAt) || Date.now();
+            if (resumeId && job.createdAt) start = job.createdAt;
+            this.setPhase({
+              kind: 'done',
+              jobId,
+              modelUrl: URL.createObjectURL(glb),
+              size: glb.size,
+              seconds: Math.max(0, Math.round((end - start) / 1000)),
+            });
+            return;
+          }
           failures = 0;
         } catch (err) {
           const transient =
@@ -548,23 +614,10 @@ export class App implements OnInit, OnDestroy {
           await sleep(POLL_MS * failures, signal);
           continue;
         }
-        if (!file && job.createdAt && job.createdAt < start) start = this.startTimer(job.createdAt);
+        if (resumeId && job.createdAt && job.createdAt < start)
+          start = this.startTimer(job.createdAt);
         if (job.status === 'failed')
           throw new Error(job.error || 'The reconstruction failed on the server.');
-        if (job.status === 'succeeded') {
-          // Fetch the .glb once and reuse it for both the viewer and the download
-          // link (an <a download> pointing at another origin is ignored by browsers).
-          this.setPhase({ kind: 'fetching', jobId, viewsUrl: job.viewsUrl });
-          const glb = await this.api.fetchResult(job, signal);
-          this.setPhase({
-            kind: 'done',
-            jobId,
-            modelUrl: URL.createObjectURL(glb),
-            size: glb.size,
-            seconds: Math.round((Date.now() - start) / 1000),
-          });
-          return;
-        }
         this.setPhase({
           kind: 'processing',
           jobId,
@@ -578,9 +631,14 @@ export class App implements OnInit, OnDestroy {
     } catch (err) {
       if (signal.aborted) return;
       let problem = explain(err);
-      if (!file && err instanceof ApiError && err.status === 404) {
-        problem = JOB_GONE;
+      if (this.jobId && err instanceof ApiError && (err.status === 404 || err.status === 410)) {
         setJobInUrl(null);
+        // The GPU was restarted since the connection dropped, so there is nothing to resume.
+        if (file && resumeId) return this.run(file);
+        problem = file ? JOB_LOST : JOB_GONE;
+      } else if (problem.connection) {
+        if (this.jobId) problem = JOB_UNREACHABLE;
+        else if (this.apiOnline() === false) problem = NO_GPU;
       }
       this.setPhase({ kind: 'error', problem, jobId: this.jobId });
     } finally {
@@ -596,6 +654,11 @@ export class App implements OnInit, OnDestroy {
 
   /** Leaves an error and goes back to the settings, or to the start without a photo. */
   protected dismissError() {
+    const p = this.phase();
+    if (p.kind === 'error' && p.back) {
+      this.setPhase(p.back);
+      return;
+    }
     setJobInUrl(null);
     this.setPhase({ kind: 'idle' });
   }
@@ -603,11 +666,10 @@ export class App implements OnInit, OnDestroy {
   protected reset() {
     this.cancel();
     setJobInUrl(null);
+    this.spin.set(false);
     this.file.set(null);
     this.setPreview(null);
     this.setPhase({ kind: 'idle' });
-    const input = this.fileInput()?.nativeElement;
-    if (input) input.value = '';
   }
 
   protected formatCount(n: number) {
@@ -639,10 +701,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   private setPhase(p: Phase) {
-    const old = this.phase();
-    if (old.kind === 'done' && !(p.kind === 'done' && p.modelUrl === old.modelUrl)) {
-      URL.revokeObjectURL(old.modelUrl);
-    }
+    const kept = (x: Phase) =>
+      x.kind === 'done' ? x.modelUrl : x.kind === 'error' ? x.back?.modelUrl : undefined;
+    const old = kept(this.phase());
+    if (old && old !== kept(p)) URL.revokeObjectURL(old);
     this.phase.set(p);
   }
 

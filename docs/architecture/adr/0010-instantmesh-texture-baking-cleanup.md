@@ -124,12 +124,17 @@ not nvdiffrast or OpenGL, so it runs anywhere, including CI.
 
 In order: drop floaters (components under 5% of the largest one's area);
 close holes up to 200 boundary edges with a fan around the centroid, wound
-to match the neighbours; Taubin smoothing (λ = 0.5, μ = −0.53), a low-pass
-filter that removes bumps of a few triangles without shrinking the object
-like plain Laplacian smoothing would (5 iterations for InstantMesh, 10 for
-NeuS); quadric-error decimation (Garland & Heckbert, 1997) to 40k faces,
+to match the neighbours; Laplacian smoothing (steps of 0.5 and 0.53), which
+removes bumps of a few triangles (5 steps for InstantMesh, 10 for NeuS);
+quadric-error decimation (Garland & Heckbert, 1997) to 40k faces,
 which removes triangles where the surface is flat and keeps them where it
 curves; then consistent outward winding.
+
+The smoothing was meant to be Taubin's (λ = 0.5, μ = −0.53), which does not
+shrink the object. trimesh subtracts `nu`, so our negative value shrinks in
+both steps: about 1% of a mug's volume, up to 4% for thin rods. The benchmark
+was run this way. Taubin's filter at the same step count leaves more noise, so
+switching needs a new comparison.
 
 Concave insides (a mug's cavity) are seen by no camera: all six views look
 from outside, at most 20° above the rim. Their shape comes only from the

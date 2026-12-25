@@ -204,3 +204,21 @@ def test_quality_defaults_come_from_the_environment(monkeypatch):
     s = Settings()
     assert s.default_reconstructor == "neus" and s.default_target_faces == 20000
     assert s.zero123pp_unet == "instantmesh" and s.default_texture_size == 1024
+
+
+def test_sideways_phone_photos_are_turned_upright():
+    """Phones store portrait photos in landscape with an EXIF tag; browsers apply it, so must we."""
+    from PIL import Image
+
+    from app.services.jobs import normalise_image
+
+    img = Image.new("RGB", (400, 300), "white")
+    img.paste("red", (0, 0, 100, 50))  # top left as stored, top right once upright
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turn 90 degrees clockwise to view
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif, quality=95)
+    out = Image.open(io.BytesIO(normalise_image(buf.getvalue())))
+    assert out.size == (300, 400)
+    r, g, _ = out.getpixel((290, 10))
+    assert r > 200 and g < 60

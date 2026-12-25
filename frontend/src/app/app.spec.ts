@@ -164,4 +164,99 @@ describe('App', () => {
     expect(text()).toContain('no longer on the server');
     expect(location.search).toBe('');
   });
+
+  type Job = Awaited<ReturnType<ApiService['getJob']>>;
+  const succeeded = { status: 'succeeded' } as Job;
+  const wrongFile = photo('application/pdf');
+
+  async function finishOne() {
+    vi.spyOn(api, 'createJob').mockResolvedValue('j1');
+    vi.spyOn(api, 'getJob').mockResolvedValue(succeeded);
+    vi.spyOn(api, 'fetchResult').mockResolvedValue(new Blob([new Uint8Array(2048)]));
+    await choose(photo());
+    button('Make the model').click();
+    await settle(fixture);
+  }
+
+  it('follows the same job after a dropped connection instead of uploading again', async () => {
+    await start();
+    const create = vi.spyOn(api, 'createJob').mockResolvedValue('j1');
+    const get = vi.spyOn(api, 'getJob').mockRejectedValue(new TypeError('Failed to fetch'));
+    // Five checks with growing pauses take half a minute; skip the pauses.
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      queueMicrotask(fn);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    await choose(photo());
+    button('Make the model').click();
+    await vi.waitFor(() => expect(text()).toContain('The GPU stopped answering'));
+    expect(get).toHaveBeenCalledTimes(5);
+    get.mockResolvedValue(succeeded);
+    vi.spyOn(api, 'fetchResult').mockResolvedValue(new Blob([new Uint8Array(2048)]));
+    button('Try again').click();
+    await vi.waitFor(() => expect(button('Download GLB')).toBeTruthy());
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when there is no GPU to send the photo to', async () => {
+    await start(false);
+    vi.spyOn(api, 'createJob').mockRejectedValue(new TypeError('Failed to fetch'));
+    await choose(photo());
+    button('Make the model').click();
+    await settle(fixture);
+    expect(text()).toContain('No GPU connected');
+  });
+
+  it('offers to start over when the server forgot the job', async () => {
+    await start();
+    vi.spyOn(api, 'createJob').mockResolvedValue('j1');
+    vi.spyOn(api, 'getJob').mockRejectedValue(new ApiError(404, 'Job not found.'));
+    await choose(photo());
+    button('Make the model').click();
+    await settle(fixture);
+    expect(text()).toContain('The GPU was restarted');
+    expect(button('Try again')).toBeTruthy();
+  });
+
+  it('keeps the finished model when a wrong file is dropped on it', async () => {
+    await start();
+    await finishOne();
+    await choose(wrongFile);
+    await choose(wrongFile);
+    expect(text()).toContain('That file won’t work');
+    button('Back').click();
+    await settle(fixture);
+    expect(button('Download GLB')).toBeTruthy();
+  });
+
+  it('forgets the finished job once another photo is chosen', async () => {
+    await start();
+    await finishOne();
+    expect(location.search).toContain('job=j1');
+    await choose(photo());
+    expect(location.search).toBe('');
+  });
+
+  it('shows how long the model took, not how long ago it was asked for', async () => {
+    history.replaceState(null, '', '/?job=j1');
+    const createdAt = Date.now() - 3600e3;
+    vi.spyOn(api, 'getJob').mockResolvedValue({
+      ...succeeded,
+      createdAt,
+      finishedAt: createdAt + 80e3,
+    });
+    vi.spyOn(api, 'fetchResult').mockResolvedValue(new Blob([new Uint8Array(2048)]));
+    await start();
+    expect(text()).toContain('1:20');
+  });
+
+  it('refuses a photo the browser cannot open', async () => {
+    await start();
+    await choose(photo());
+    const thumb = el.querySelector<HTMLImageElement>('.dock .thumb')!;
+    thumb.dispatchEvent(new Event('error'));
+    await settle(fixture);
+    expect(text()).toContain('That photo can’t be opened');
+    expect(button('Choose a photo')).toBeTruthy();
+  });
 });

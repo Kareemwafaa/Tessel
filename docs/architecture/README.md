@@ -1,21 +1,49 @@
 # System architecture
 
-The backend is a small distributed system built around one scarce resource:
-GPU time. A stateless API gateway accepts work, a durable queue hands it to
-GPU workers, Postgres records what happened, and object storage holds the
-files. The same code runs as a full stack (`docker compose up`) or as a
-single process on one free notebook GPU (`python -m app.lite`).
+The backend is built around one scarce resource: GPU time. By default it is a
+single process on one GPU (`python -m app.lite`): an API, an in-memory queue and
+a worker, with SQLite and local files.
 
+The same code can also run as a small distributed system (`docker compose up`),
+designed for many users and several GPUs. A stateless API gateway accepts work, a
+durable queue hands it to GPU workers, Postgres records what happened, and object
+storage holds the files. Most of this page explains that design.
+
+- [Run modes](#run-modes)
 - [Components](#components)
 - [Life of a job](#life-of-a-job)
 - [Job state machine](#job-state-machine)
 - [Failure handling](#failure-handling)
 - [API](#api)
 - [Logging](#logging)
-- [Run modes](#run-modes)
 - [Code map](#code-map)
 - [Scaling path](#scaling-path)
 - [Decision records](#decision-records)
+
+## Run modes
+
+**Lite mode is the default way to run Tessel**: the notebook, `scripts/serve_public.py` and the Modal
+script all use it. The full stack is the design for many users. CI runs it with a mock model, but
+nothing is deployed that way today.
+
+Each piece of infrastructure sits behind a small interface with two
+implementations; `app/container.py` is the only place that picks one.
+
+| Interface | Lite (`python -m app.lite`) | Full (`docker compose`) |
+| --- | --- | --- |
+| Job store | SQLite (WAL), same models and migrations | Postgres, Alembic migrations |
+| Queue | In-process asyncio queue with the same semantics | Redis Streams consumer group, delayed ZSET, dead-letter stream |
+| Events | In-process broadcaster | Redis pub/sub |
+| Storage | Local directory | SeaweedFS, or any S3 (AWS, R2, B2, MinIO) |
+| Rate limiter | In-memory token bucket | Redis token bucket (Lua) |
+| Worker | Background task in the API process | Separate containers, one GPU each |
+
+Compose profiles: `gpu` adds the real worker (NVIDIA GPU), and `cpu` adds a
+worker with a mock model for laptops and CI. Scale workers with
+`docker compose --profile cpu up --scale worker-cpu=3`.
+
+The rest of this page describes the full stack. Lite mode follows the same steps with the simpler
+parts from the table.
 
 ## Components
 
@@ -41,7 +69,7 @@ flowchart LR
     s3[("S3 (SeaweedFS locally)<br/>inputs, meshes")]
 
     subgraph workers["GPU workers (M replicas)"]
-        w1["Worker<br/>Zero123++ → NeuS → marching cubes"]
+        w1["Worker<br/>Zero123++ → InstantMesh → texture"]
     end
 
     client -- "POST /v1/jobs" --> gw
@@ -195,24 +223,6 @@ structlog writes one line per event with `request_id`, `job_id`, `attempt` and
 out of the log. JSON in the full stack, plain text in lite mode. Queue depth
 and live workers are at `/v1/admin/queue`.
 
-## Run modes
-
-Each piece of infrastructure sits behind a small interface with two
-implementations; `app/container.py` is the only place that picks one.
-
-| Interface | Full (`docker compose`) | Lite (`python -m app.lite`) |
-| --- | --- | --- |
-| Job store | Postgres, Alembic migrations | SQLite (WAL), same models and migrations |
-| Queue | Redis Streams consumer group, delayed ZSET, dead-letter stream | In-process asyncio queue with the same semantics |
-| Events | Redis pub/sub | In-process broadcaster |
-| Storage | SeaweedFS, or any S3 (AWS, R2, B2, MinIO) | Local directory |
-| Rate limiter | Redis token bucket (Lua) | In-memory token bucket |
-| Worker | Separate containers, one GPU each | Background task in the API process |
-
-Compose profiles: `gpu` adds the real worker (NVIDIA GPU), and `cpu` adds a
-worker with a mock model for laptops and CI. Scale workers with
-`docker compose --profile cpu up --scale worker-cpu=3`.
-
 ## Code map
 
 ```
@@ -228,7 +238,7 @@ backend/app/
   db/                models, repositories, Alembic migrations
   worker/            the worker loop and the pipeline adapter
   core/              config, errors, logging, rate limiting
-  pipeline/          the ML: segmentation, Zero123++, NeuS, meshing
+  pipeline/          the ML: segmentation, Zero123++, InstantMesh, NeuS, texturing
 ```
 
 ## Scaling path
@@ -257,3 +267,4 @@ backend/app/
 | [0009](adr/0009-s3-server-for-local-runs.md) | SeaweedFS as the local S3 server |
 | [0010](adr/0010-instantmesh-texture-baking-cleanup.md) | InstantMesh by default, texture baking and mesh cleanup |
 | [0011](adr/0011-benchmark-protocol.md) | An accuracy benchmark on Google Scanned Objects |
+| [0012](adr/0012-check-and-redraw.md) | Check and redraw, an experimental mode that looks at the photo again |

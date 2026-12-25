@@ -24,6 +24,7 @@ from .container import Container, build_container
 from .core.config import Settings, get_settings
 from .core.errors import AppError
 from .core.logging import get_logger, setup_logging
+from .services.jobs import requeue_unfinished
 
 log = get_logger("app.gateway")
 
@@ -62,6 +63,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         c = container or build_container(s)
         await c.start(migrate=s.is_lite)
+        if s.is_lite:
+            await requeue_unfinished(c)
         app.state.container = c
         worker_task = None
         if run_worker:

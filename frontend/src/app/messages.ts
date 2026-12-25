@@ -22,6 +22,32 @@ export const JOB_GONE: Problem = {
   detail: 'Choose the photo again to make a new one.',
 };
 
+export const UNREADABLE: Problem = {
+  title: 'That photo can’t be opened',
+  detail:
+    'The file may be damaged, or in another format such as HEIC. Save it as a JPG, PNG or WebP and try again.',
+};
+
+/** The server answers but has forgotten a job this page was following. */
+export const JOB_LOST: Problem = {
+  title: 'The GPU was restarted',
+  detail: 'The unfinished model is gone. Try again to start over with the same photo.',
+};
+
+export const NO_GPU: Problem = {
+  title: 'No GPU connected',
+  detail: 'Start one or paste its link, then try again. Your photo and settings are still here.',
+  connection: true,
+};
+
+/** The connection dropped while a job was running; the job itself may be fine. */
+export const JOB_UNREACHABLE: Problem = {
+  title: 'The GPU stopped answering',
+  detail:
+    'Check your internet and that the notebook is still running, then try again. If the model is still being made, it picks up from there.',
+  connection: true,
+};
+
 /** Turns whatever stopped a job into something a person can act on. */
 export function explain(err: unknown): Problem {
   // fetch() rejects with TypeError when it gets no answer at all.
@@ -39,6 +65,12 @@ export function explain(err: unknown): Problem {
       title: 'No object found in this photo',
       detail:
         'Nothing was left after removing the background. Try a photo with one object that stands out, or turn off “Remove background” if it’s already cut out.',
+    };
+  }
+  if (/out of memory/i.test(message)) {
+    return {
+      title: 'The GPU ran out of memory',
+      detail: 'Try again. If it keeps happening, restart the notebook.',
     };
   }
   if (/no surface|empty|bounding box|grid/i.test(message) && !(err instanceof ApiError)) {

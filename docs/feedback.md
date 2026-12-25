@@ -49,7 +49,6 @@ bypasses every rule.
 
    ```json
    {
-     "apiUrl": "http://localhost:8000",
      "feedback": {
        "supabaseUrl": "https://abcdefghijkl.supabase.co",
        "supabaseAnonKey": "eyJhbGciOi..."

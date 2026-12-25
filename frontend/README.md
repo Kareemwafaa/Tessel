@@ -21,7 +21,9 @@ runtime, first match wins:
    corner (it checks `GET /health` before switching).
 3. `apiUrl` in `public/config.json` (`dist/frontend/browser/config.json` after a build): the
    deployment's default. Editing it needs no rebuild.
-4. `http://localhost:8000`.
+4. `http://localhost:8000`, only when the page itself is opened from this computer. Elsewhere the
+   visitor pastes a link, because looking for a local server makes Chrome ask them for access to
+   their local devices.
 
 When no backend answers, the strip under the studio asks for a link. The backend must allow
 this app's origin in `CORS_ORIGINS` (`*` is fine: the API uses no cookies).
@@ -45,7 +47,7 @@ npx ng test --watch=false
 | Call | Used for |
 | --- | --- |
 | `POST /generate` (multipart `image`, `remove_background`, `mc_resolution`) | starts a job, returns `{job_id}` |
-| `GET /jobs/{job_id}` every 2.5 s | status, `progress` 0..1, optional `stage` (segmenting, multiview, segmenting_views, reconstructing, meshing, texturing), `error`; up to 5 transient failures are retried |
+| `GET /jobs/{job_id}` every 2.5 s | status, `progress` 0..1, optional `stage` (segmenting, multiview, segmenting_views, reconstructing, redrawing, meshing, texturing), `error`; up to 5 transient failures are retried |
 | `GET /health` every 30 s | the GPU status in the top bar |
 | `GET {views_url}` | the six generated views, 2 across and 3 down, shown while the mesh is built |
 | `GET /jobs/{job_id}/result` | the `.glb`, fetched once and reused for the viewer and the download |
