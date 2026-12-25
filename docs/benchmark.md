@@ -5,8 +5,8 @@ predicts the shape in one pass, and **NeuS**, which fits a neural surface to the
 optimisation. This benchmark measures how close each one gets to the real object, how long it
 takes and how much GPU memory it needs, on a standard dataset, in a way anyone can rerun.
 
-It can also compare the experimental **Check and redraw** mode with the default: see
-[Head to head](#head-to-head-check-and-redraw).
+It can also compare the experimental **Photo match** and **Check and redraw** modes with the default: see
+[Head to head](#head-to-head-photo-match-and-check-and-redraw).
 
 - Code: [`backend/app/bench/`](../backend/app/bench/) (`python -m app.bench run|report|subset`)
 - Notebook: [`notebooks/tessel_benchmark.ipynb`](../notebooks/tessel_benchmark.ipynb) (free Kaggle T4)
@@ -95,22 +95,23 @@ rotation angle, translation) are also in `results.jsonl`.
 - A failed run (for example out of memory) is counted in the *Ok* column and left out of the means.
   Read the two together: a method that fails on the hard objects looks better than it is.
 
-## Head to head: Check and redraw
+## Head to head: Photo match and Check and redraw
 
 [`notebooks/tessel_head_to_head.ipynb`](../notebooks/tessel_head_to_head.ipynb) runs
-`--methods instantmesh,redraw --texture`. What differs from the protocol above:
+`--methods instantmesh,photo --texture` (add `,redraw` for the redraw loop). What differs from the protocol above:
 
-- Both methods **start** from the same six views; Check and redraw then changes them, which is what
+- All methods **start** from the same six views; Check and redraw then changes them, which is what
   it is for. Its reconstruction time includes that extra drawing. It is skipped in the oracle run,
   because perfect views leave nothing to correct.
 - `--texture` also bakes each mesh's texture with the app's code and scores the renders with it, for
-  every method. **Front PSNR** compares renders from where the photo was taken. Check and redraw
-  paints the photo on there, so it should win this one; the geometry columns and the PSNR of the
-  novel views are the fairer test.
+  every method. **Front PSNR** compares renders from where the photo was taken. Photo match
+  and Check and redraw paint the photo on there, so they should win this one. The PSNR of the novel
+  views is the fairer test, and Photo match has the same shape as InstantMesh.
 - `comparison.jpg` shows the photo, each result and the real object side by side, front and back.
-- **Is the judge any good?** The mode decides by itself, from the photo alone, whether to keep a
+- **Is the judge any good?** Check and redraw decides by itself, from the photo alone, whether to keep a
   round. Every round's own score is stored next to its true Chamfer distance (`rounds` in
-  `results.jsonl`), and the report says how often the choice agreed with the scan.
+  `results.jsonl`), and the report says how often the choice agreed with the scan. It also says
+  whether the redraws helped, kept or not, and which part of the score pointed the right way.
 
 ## Sanity checks
 

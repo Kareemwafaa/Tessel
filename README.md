@@ -31,7 +31,7 @@ flowchart LR
     B --> C["Multi-view diffusion<br/>Zero123++ v1.2"]
     C -->|6 posed views| E{"Reconstruction"}
     E -->|default| F["InstantMesh<br/>sparse-view LRM + FlexiCubes"]
-    E -->|check and redraw| R["InstantMesh, compared with the photo;<br/>disputed areas drawn again"]
+    E -->|photo match| R["InstantMesh, then find<br/>the photo's camera"]
     E -->|classic| G["NeuS fit<br/>+ marching cubes"]
     F --> H["Cleanup<br/>holes, smoothing, QEM decimation"]
     G --> H
@@ -124,13 +124,14 @@ imagines the missing views, then rebuilds the surface from them:
      `L = L_rgb + 0.5 · L_mask + 0.1 · L_eikonal`. Silhouette loss acts as a soft visual hull and
      the Eikonal term `(‖∇f‖ − 1)²` keeps `f` a true distance field. Marching cubes extracts the mesh.
      Kept as a selectable mode so the two approaches can be compared on the same views.
-   - **Check and redraw (experimental, estimated at two minutes).** This project's own addition. The other
-     modes never look at the photo again once the views are drawn. This one finds the camera the
-     photo was taken from, compares the InstantMesh result with the photo and the six views, has
-     Zero123++ draw only the contradicted areas again, and keeps the new mesh only if it fits the
-     photo better. Then it paints the photo itself onto the side it shows. It has **not
-     been shown to beat the default**, which is why InstantMesh stays the default;
-     [`notebooks/tessel_head_to_head.ipynb`](notebooks/tessel_head_to_head.ipynb) compares the two. The reasoning is in [ADR 0012](docs/architecture/adr/0012-check-and-redraw.md).
+   - **Photo match (experimental).** This project's own addition. The other modes never look at the
+     photo again once the views are drawn. This one finds the camera the photo was taken from and
+     paints the photo itself onto the side it shows, so labels stay readable. On 10 scanned objects
+     the front came closer to the real object on 9 (PSNR 18.1 to 19.2 dB). An earlier version also
+     drew contradicted areas again; measured on the same objects, that did not help, so the app
+     leaves it out. The reasoning and the numbers are in
+     [ADR 0012](docs/architecture/adr/0012-check-and-redraw.md), and
+     [`notebooks/tessel_head_to_head.ipynb`](notebooks/tessel_head_to_head.ipynb) runs the comparison.
 3. **Clean up.** Floaters are removed, small holes closed, the surface smoothed with a few
    Laplacian steps (which remove small bumps and shrink the object very slightly) and simplified
    with quadric error metrics to ~40k triangles, which keeps detail where the surface curves and makes the file about 10x smaller.
@@ -264,7 +265,7 @@ Diagrams, the failure-handling table and the design decision records are in
 | --- | --- |
 | [`backend/`](backend/) | The API, the worker and the 3D pipeline, one module per stage |
 | [`frontend/`](frontend/) | Tessel, the Angular web app |
-| [`notebooks/`](notebooks/) | Colab and Kaggle notebooks: run Tessel, run the accuracy benchmark, or compare Check and redraw with the default |
+| [`notebooks/`](notebooks/) | Colab and Kaggle notebooks: run Tessel, run the accuracy benchmark, or compare Photo match with the default |
 | [`scripts/`](scripts/) | `setup_gpu_env.sh` (pinned environment) and `serve_public.py` (server + tunnel) |
 | [`docs/`](docs/) | Architecture, design decisions (ADRs), the benchmark protocol and screenshots |
 | [`deploy/`](deploy/), `docker-compose.yml` | The optional full stack (S3 config, smoke test) and the feedback table |

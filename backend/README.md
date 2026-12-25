@@ -231,9 +231,13 @@ YCbCr): luma mean and spread are matched, chroma is pulled towards the
 photo's and its spread can only shrink. This fixes exposure drift (a matte
 black mug came out light grey) and mutes leftover blotches.
 
-### Check and redraw (experimental)
+### Photo match and Check and redraw (experimental)
 
-`reconstructor=redraw` runs InstantMesh in a loop (`app/pipeline/redraw.py`):
+`reconstructor=photo` ("Photo match" in the web app) is InstantMesh followed by the first and the
+last row below. `reconstructor=redraw` runs the rows between them too, in a loop
+(`app/pipeline/redraw.py`). On 10 scanned objects the painting helped and the redraws did not
+([ADR 0012](../docs/architecture/adr/0012-check-and-redraw.md)), so `redraw` is only in the API and
+the benchmark.
 
 | Step | Code | What it does |
 | --- | --- | --- |
@@ -286,10 +290,9 @@ Not verified yet, or chosen by reasoning:
 
 - **The Modal deployment** has not been run.
 - **The full stack with real GPU workers.** CI runs it with the mock model only.
-- **GUESS: every number in Check and redraw** (noise strengths 0.7 and 0.5,
-  40-step schedule, thresholds, score weights, the two-minute estimate). The code
-  is tested on a CPU with stand-ins for the networks, and the mode has not been
-  shown to beat the default.
+- **GUESS: the numbers in Check and redraw** (noise strengths 0.7 and 0.5, 40-step schedule,
+  thresholds, score weights). It ran with the real weights on 10 objects, where its redraws did not
+  help; no other settings were tried.
 - **GUESS: camera radius 4.0** (from InstantMesh). Zero123++ only states a
   "normalised object size". A wrong radius rescales the object; it does not
   distort it.
@@ -322,7 +325,7 @@ Interactive docs are served at `/docs`. The full route list is in
 | `foreground_ratio` | `0.85` | 0.5 to 1.0 | How much of the frame the object fills |
 | `mc_resolution` | `256` | 32 to 512 | Marching cubes grid (NeuS only). Higher means finer mesh |
 | `diffusion_steps` | `75` | 10 to 150 | Zero123++ denoising steps |
-| `reconstructor` | `instantmesh` | `instantmesh`, `redraw`, `neus` | Feed-forward model (fast), the same checked against the photo and partly redrawn (experimental), or the classic per-object fit |
+| `reconstructor` | `instantmesh` | `instantmesh`, `photo`, `redraw`, `neus` | Feed-forward model (fast), the same with the photo painted on (experimental), that plus redrawing what the photo contradicts (experimental), or the classic per-object fit |
 | `recon_iters` | `2500` | 100 to 20000 | NeuS optimisation steps (NeuS only) |
 | `texture` | `true` | | Bake a texture from the views; `false` keeps vertex colours |
 | `texture_size` | `1024` | 256 to 2048 | Texture atlas size in pixels |

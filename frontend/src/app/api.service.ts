@@ -34,7 +34,7 @@ export interface Job {
 }
 
 /** How the generated views become a mesh. */
-export type Reconstructor = 'instantmesh' | 'redraw' | 'neus';
+export type Reconstructor = 'instantmesh' | 'photo' | 'neus';
 
 export interface GenerateOptions {
   removeBackground: boolean;
