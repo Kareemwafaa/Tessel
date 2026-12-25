@@ -269,6 +269,26 @@ Diagrams, the failure-handling table and the design decision records are in
 | [`docs/`](docs/) | Architecture, design decisions (ADRs), the benchmark protocol and screenshots |
 | [`deploy/`](deploy/), `docker-compose.yml` | The optional full stack (S3 config, smoke test) and the feedback table |
 
+## License
+
+Tessel's own code is open source under the [MIT License](LICENSE): use it, change it and share it,
+commercially or not, as long as you keep the copyright notice.
+
+**That does not cover the models Tessel downloads when it runs.** They keep their own terms, and one
+of them rules out commercial products:
+
+| Downloaded at run time | Terms |
+| --- | --- |
+| [Zero123++](https://github.com/SUDO-AI-3D/zero123plus#license) model weights | **CC BY-NC 4.0, non-commercial.** The authors allow free use of the outputs |
+| [InstantMesh](https://github.com/TencentARC/InstantMesh) code and weights | Apache 2.0. Some of its source files, including FlexiCubes, carry NVIDIA notices with stricter terms |
+| [DINO](https://huggingface.co/facebook/dino-vitb16) and [U²-Net](https://github.com/xuebinqin/U-2-Net) | Apache 2.0 |
+
+So Tessel as it stands is fine for learning, research and personal projects. To use it in a
+commercial product, replace Zero123++ and check the InstantMesh files first.
+
+The example photos in [`docs/media/results/`](docs/media/results/), and the pictures made from them,
+are not under the MIT License. They are CC BY 4.0, credited under [Results](#results).
+
 ## References
 
 - Shi et al., *Zero123++: a Single Image to Consistent Multi-view Diffusion Base Model*, 2023.
