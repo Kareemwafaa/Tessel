@@ -15,7 +15,7 @@ flowchart LR
     C -->|6 views| R{"4-5. Reconstruction"}
     R -->|default| IM["InstantMesh<br/>DINO + triplane transformer<br/>+ FlexiCubes"]
     R -->|classic| NS["NeuS fit<br/>+ marching cubes"]
-    IM --> CL["6. Cleanup<br/>floaters, holes, Taubin,<br/>QEM decimation"]
+    IM --> CL["6. Cleanup<br/>floaters, holes, smoothing,<br/>QEM decimation"]
     NS --> CL
     CL --> TX["7. Texture baking<br/>xatlas UVs + projection<br/>of the 6 views"]
     TX --> G[.glb]
@@ -29,7 +29,7 @@ flowchart LR
 | 4-5 | `app/pipeline/instantmesh.py` | **Default.** InstantMesh LRM: views + cameras to triplane to FlexiCubes mesh, one forward pass |
 | 4 | `app/pipeline/neus.py` | Classic: NeuS neural SDF, multi-resolution grid encoding, unbiased volume rendering |
 | 5 | `app/pipeline/reconstruct.py`, `meshing.py` | Classic: per-object optimisation (RGB, silhouette, Eikonal), marching cubes |
-| 6 | `app/pipeline/postprocess.py` | Floater removal, hole filling, Taubin smoothing, quadric decimation |
+| 6 | `app/pipeline/postprocess.py` | Floater removal, hole filling, Laplacian smoothing, quadric decimation |
 | 7 | `app/pipeline/texturing.py`, `raster.py` | UV unwrap, visibility-aware projective texturing, seam padding, glTF export |
 
 Why InstantMesh is the default, with its theory, is in
@@ -37,11 +37,16 @@ Why InstantMesh is the default, with its theory, is in
 `app/bench/` measures both reconstructors against scanned ground truth (Chamfer distance,
 F-score, normal consistency, time, GPU memory); see [docs/benchmark.md](../docs/benchmark.md).
 
-Around the pipeline sits a small distributed system: a FastAPI gateway, a
-Redis Streams job queue, GPU workers, Postgres and S3 storage, with retries,
-dead letters, idempotency, rate limits, live progress (SSE) and
-structured logs. It also runs as one process on a free notebook GPU. The
-design, the failure handling and the decision records (ADRs) are in
+By default the backend runs in **lite mode**: one process on one GPU, holding
+the FastAPI app, an in-memory job queue and the worker, with SQLite and a local
+folder for storage. The notebook and `scripts/serve_public.py` start it this way.
+Retries, dead letters, idempotency, rate limits, live progress (SSE) and
+structured logs are all included.
+
+For many users, the same code also runs as a full stack: separate GPU workers, a
+Redis Streams queue, Postgres and S3 storage. That is a design for scaling, not a
+requirement, and nothing is deployed that way today. It is described, with the
+failure handling and the decision records (ADRs), in
 [docs/architecture](../docs/architecture/README.md).
 
 ## The theory, stage by stage
@@ -205,9 +210,9 @@ clear `empty_mesh` error instead of a fake result.
 ### 8. Cleanup and texture baking
 
 `postprocess.py`: drop floaters, close holes up to 200 edges (fan around the
-centroid, wound to match its neighbours), **Taubin smoothing** (λ = 0.5,
-μ = −0.53: a shrink step and an inflate step together form a low-pass filter,
-so bumps disappear but the volume does not), then **quadric error metric
+centroid, wound to match its neighbours), **Laplacian smoothing** (a few
+steps of 0.5 and 0.53, which remove small bumps and shrink the object slightly:
+about 1% of the volume of a mug, up to 4% for thin rods), then **quadric error metric
 decimation** to 40k faces (each edge collapse is chosen to minimise the summed
 squared distance to the original faces' planes).
 
@@ -215,8 +220,8 @@ squared distance to the original faces' planes).
 atlas. Rasterising in UV space gives each texel a 3D point and normal. Each
 texel is projected into the six views; a z-buffer (the same NumPy rasteriser,
 `raster.py`) rejects views where it is hidden, the view's mask rejects
-background pixels, and the weight `max(0, n·d)⁴` prefers the camera that
-sees it most head-on (k = 12, so each texel comes almost entirely from its
+background pixels, and the weight `max(0, n·d)¹²` prefers the camera that
+sees it most head-on (so each texel comes almost entirely from its
 best view: the six views are separate diffusion samples, and averaging their
 small colour disagreements produced purple and red blotches). Masks are
 eroded by 2 px so silhouette-edge pixels, which mix in background, are not
@@ -246,7 +251,7 @@ mode falls back to plain InstantMesh. Theory and trade-offs are in
 
 It is the "classic" baseline: per-object optimisation, fully inspectable,
 with no learned prior. Running both on the same six views shows what the
-learned prior buys (`reconstructor=neus`, or *Reconstruction: NeuS* in the
+learned prior buys (`reconstructor=neus`, or *NeuS* under *Method* in the
 web app).
 
 ## What has been verified, and what are guesses
@@ -270,29 +275,27 @@ stand-ins for Zero123++ and InstantMesh; and upstream InstantMesh's real code
 Measured on a GPU (2026-11-26, Kaggle T4, NeuS mode): a mug in 5:57, right
 shape, lumpy surface, 9.4 MB. That run is what motivated ADR 0010.
 
-Not run yet, because this environment has no GPU and cannot reach Hugging Face:
+With InstantMesh, now the default, a mug took 1:19 on the same GPU and came out
+as a 1.6 MB `.glb`. The [benchmark](../docs/benchmark.md#results) then ran 30
+objects through both methods on a T4 without a failure: a median 51 s to draw the
+six views, then 3.2 s (InstantMesh) or 232 s (NeuS) to build the mesh. If memory
+runs out on a smaller GPU, set `INSTANTMESH_VARIANT=base`, or
+`RECONSTRUCTOR=neus PRELOAD_INSTANTMESH=false`.
 
-- **InstantMesh with its real weights**, the white-background UNet, and the
-  speed on a T4. The first T4 run (2026-11-26) failed with out-of-memory in
-  FlexiCubes; fixed by chunking (see stage 7). GUESS: the job now fits in 15 GB
-  and takes under a minute. If memory runs out, set
-  `INSTANTMESH_VARIANT=base`, or `RECONSTRUCTOR=neus PRELOAD_INSTANTMESH=false`.
+Not verified yet, or chosen by reasoning:
 
-- **Zero123++ inference and the Modal deployment** have not been run. The code
-  follows the authors' README and pipeline source (diffusers 0.20.2).
+- **The Modal deployment** has not been run.
+- **The full stack with real GPU workers.** CI runs it with the mock model only.
 - **GUESS: every number in Check and redraw** (noise strengths 0.7 and 0.5,
   40-step schedule, thresholds, score weights, the two-minute estimate). The code
-  is tested on a CPU with stand-ins for the networks; it has not run with the real
-  weights, and nobody has measured yet whether it beats the default.
+  is tested on a CPU with stand-ins for the networks, and the mode has not been
+  shown to beat the default.
 - **GUESS: camera radius 4.0** (from InstantMesh). Zero123++ only states a
   "normalised object size". A wrong radius rescales the object; it does not
   distort it.
 - **GUESS: azimuth direction.** Counter-clockwise seen from +z, as in InstantMesh.
   If generated views come out mirrored relative to the cameras, the reconstruction
   will be poor; flipping the sign of `ZERO123PP_AZIMUTHS` fixes it.
-- **GUESS: timings.** Roughly 10-30 s for diffusion and about 10 s for
-  InstantMesh plus cleanup and baking on a T4. NeuS mode took 5:57 in total on
-  a T4. Lower `recon_iters` or `diffusion_steps` for speed.
 - **GUESS: hyperparameters** (`ReconConfig`) were chosen by reasoning and
   synthetic tests, not tuned on real generated views.
 
@@ -351,8 +354,8 @@ Interactive docs are served at `/docs`. The full route list is in
 built; `result_url` appears at the end.
 
 `status` is `queued`, `running`, `succeeded` or `failed`. `stage` is
-`segmenting`, `multiview`, `segmenting_views`, `reconstructing`, `meshing`,
-then `done`. A failed job has a stable `error_code` (for example
+`segmenting`, `multiview`, `segmenting_views`, `reconstructing`, `redrawing`
+(Check and redraw only), `meshing`, `texturing`, then `done`. A failed job has a stable `error_code` (for example
 `no_foreground`, `timeout`, `gpu_oom`). Errors are `application/problem+json`.
 
 ```bash
@@ -362,6 +365,13 @@ curl -o chair.glb $API/v1/jobs/$JOB/result
 ```
 
 ## Run it
+
+### Free GPU: Colab or Kaggle notebook
+
+The easiest way to run the real pipeline. The notebook in
+[`notebooks/tessel_backend.ipynb`](../notebooks/tessel_backend.ipynb) installs a pinned environment
+(`scripts/setup_gpu_env.sh`), starts the API in lite mode on the free T4 and exposes it through a
+Cloudflare quick tunnel (`scripts/serve_public.py`).
 
 ### Development, no GPU
 
@@ -377,16 +387,9 @@ MODEL_BACKEND=mock python -m app.lite      # http://localhost:8000/docs
 pytest -m "not integration"                # ~1-2 min; one test trains a tiny NeuS on CPU
 ```
 
-### Free GPU: Colab or Kaggle notebook
+### Optional: the full stack (Docker Compose)
 
-The easiest way to run the real pipeline. The notebook in
-[`notebooks/tessel_backend.ipynb`](../notebooks/tessel_backend.ipynb) installs a pinned environment
-(`scripts/setup_gpu_env.sh`), starts the API in lite mode on the free T4 and exposes it through a
-Cloudflare quick tunnel (`scripts/serve_public.py`).
-
-### The full stack (Docker Compose)
-
-From the repository root:
+Only needed to try the multi-worker design. From the repository root:
 
 ```bash
 docker compose --profile cpu up --build                 # mock model, any machine
@@ -427,7 +430,7 @@ All settings are environment variables (`app/core/config.py` has the full list).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MODE` | `full` | `full` (separate workers) or `lite` (one process; `python -m app.lite` sets it) |
+| `MODE` | `full` | `lite` (one process) or `full` (separate workers). `python -m app.lite` sets `lite`, so you rarely set this yourself |
 | `MODEL_BACKEND` | `multiview` | `multiview` or `mock` |
 | `DATABASE_URL` | Postgres on localhost | SQLAlchemy URL; lite mode uses SQLite |
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue, events and rate limits (full mode) |
@@ -451,14 +454,11 @@ All settings are environment variables (`app/core/config.py` has the full list).
 
 ## Next steps worth doing
 
-- **Evaluate quantitatively.** Chamfer distance and volume IoU against ground
-  truth on Google Scanned Objects, comparing this pipeline with a feed-forward
-  baseline such as TripoSR. This turns the project from a demo into a result.
+- **Compare with another model.** Run the [benchmark](../docs/benchmark.md) on a feed-forward
+  baseline such as TripoSR, next to InstantMesh and NeuS.
 - Estimate the input view's elevation and add it as a seventh supervised view.
 - Use Zero123++'s normal-generation ControlNet for normal supervision and
   cleaner masks.
-- Compare InstantMesh and NeuS side by side on the same views (time, Chamfer
-  distance, file size) and publish the table.
 
 ## References
 
@@ -472,7 +472,6 @@ All settings are environment variables (`app/core/config.py` has the full list).
 - Lorensen & Cline, *Marching Cubes: A High Resolution 3D Surface Construction Algorithm*, SIGGRAPH 1987.
 - Hong et al., *LRM: Large Reconstruction Model for Single Image to 3D*, ICLR 2024.
 - Shen et al., *Flexible Isosurface Extraction for Gradient-Based Mesh Optimization* (FlexiCubes), SIGGRAPH 2023.
-- Taubin, *A Signal Processing Approach to Fair Surface Design*, SIGGRAPH 1995.
 - Garland & Heckbert, *Surface Simplification Using Quadric Error Metrics*, SIGGRAPH 1997.
 - Qin et al., *U²-Net: Going Deeper with Nested U-Structure for Salient Object Detection*, Pattern Recognition 2020.
 - Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, SIGGRAPH 2023.
