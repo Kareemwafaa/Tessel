@@ -7,11 +7,14 @@ problems that hurt how it looks and how big the file is:
   crossed zero in empty space) are removed; small boundary loops are closed
   by fan triangulation around their centroid, oriented to match the
   neighbouring faces.
-* High-frequency noise ("lumpy" surfaces, grid stair-steps). Taubin
-  smoothing (1995) alternates a shrinking Laplacian step (lambda > 0) with an
-  inflating one (mu < -lambda). Together they form a low-pass filter on the
-  mesh: bumps of a few triangles are removed, but unlike plain Laplacian
-  smoothing the object does not shrink.
+* High-frequency noise ("lumpy" surfaces, grid stair-steps). A few Laplacian
+  steps remove bumps of a few triangles, at the cost of shrinking the object
+  slightly (a mug loses about 1% of its volume, thin rods up to 4%, in 5 steps).
+  Taubin smoothing (1995) avoids that by alternating a shrinking step
+  (lambda > 0) with an inflating one (mu < -lambda). We call trimesh's
+  filter_taubin, but it subtracts `nu`, so nu=-0.53 shrinks in both steps.
+  nu=0.53 would be Taubin's filter; it keeps the volume but leaves clearly
+  more noise at the same step count, so switching needs a new comparison.
 * Far more triangles than detail. Quadric error metric decimation (Garland &
   Heckbert, 1997) repeatedly collapses the edge whose collapse moves the
   surface least, measured as the sum of squared distances to the planes of
@@ -34,7 +37,7 @@ log = logging.getLogger(__name__)
 class CleanupConfig:
     min_component_fraction: float = 0.05  # drop parts smaller than this share of the largest (by area)
     max_hole_edges: int = 200  # close boundary loops up to this many edges
-    smooth_iterations: int = 10  # Taubin iterations; 0 to skip
+    smooth_iterations: int = 10  # Laplacian steps; 0 to skip
     target_faces: int = 40_000  # 0 to skip decimation
 
 

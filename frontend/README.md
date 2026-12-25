@@ -21,7 +21,9 @@ runtime, first match wins:
    corner (it checks `GET /health` before switching).
 3. `apiUrl` in `public/config.json` (`dist/frontend/browser/config.json` after a build): the
    deployment's default. Editing it needs no rebuild.
-4. `http://localhost:8000`.
+4. `http://localhost:8000`, only when the page itself is opened from this computer. Elsewhere the
+   visitor pastes a link, because looking for a local server makes Chrome ask them for access to
+   their local devices.
 
 When no backend answers, the strip under the studio asks for a link. The backend must allow
 this app's origin in `CORS_ORIGINS` (`*` is fine: the API uses no cookies).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import threading
 import time
 import uuid
@@ -10,6 +11,7 @@ import uuid
 from app.backends.mock import MockBackend
 from app.core.errors import TransientJobError
 from app.db.models import Job
+from app.worker.runner import Worker
 
 from .conftest import ADMIN_KEY, client_for, make_settings, submit, wait_for
 
@@ -41,6 +43,14 @@ class SlowBackend(MockBackend):
             i += 1
             progress(min(0.9, i / 100), "reconstructing")
             time.sleep(0.05)
+        return super().generate(image, options, out_dir, progress)
+
+
+class CountingSlowBackend(SlowBackend):
+    calls = 0
+
+    def generate(self, image, options, out_dir, progress):
+        self.calls += 1
         return super().generate(image, options, out_dir, progress)
 
 
@@ -304,3 +314,41 @@ def test_failure_classification_does_not_need_torch():
         "assert classify(RuntimeError('x')).code == 'internal'\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=str(__import__("pathlib").Path(__file__).parents[1]))
+
+
+def test_jobs_cut_off_by_a_restart_run_again_in_lite_mode(tmp_path):
+    """Stopping a notebook cell mid-job used to leave the job running forever, and two of
+    them used up the owner's in-flight limit for good."""
+    s = make_settings(tmp_path, anon_max_inflight=2)
+    with client_for(s) as client:
+        ids = [submit(client).json()["job_id"] for _ in range(2)]
+        for job_id in ids:
+            wait_for(client, job_id)
+    with sqlite3.connect(tmp_path / "test.db") as db:  # as a killed process leaves them
+        db.execute("UPDATE jobs SET status = 'running', result_key = NULL, attempts = 1")
+    db.close()
+    with client_for(s) as client:
+        for job_id in ids:
+            body = wait_for(client, job_id)
+            assert body["status"] == "succeeded" and body["attempts"] == 2
+        assert submit(client).status_code == 202
+
+
+def test_a_duplicate_message_does_not_run_a_job_twice(tmp_path):
+    backend = CountingSlowBackend(seconds=1.0)
+    s = make_settings(tmp_path, visibility_timeout_s=30)
+    with client_for(s, backend=backend) as client:
+        c = container(client)
+        others = [Worker(c, backend) for _ in range(3)]
+        for w in others:
+            client.portal.start_task_soon(w.run)
+        job_id = submit(client).json()["job_id"]
+        wait_for(client, job_id, states=("running",))
+        poll(client, job_id, lambda j: j["progress"] > 0)
+        for _ in range(3):  # what the reconciler does when the line is long
+            client.portal.call(c.queue.enqueue, job_id)
+        body = wait_for(client, job_id)
+        for w in others:
+            w.stop()
+        assert body["status"] == "succeeded" and body["attempts"] == 1
+        assert backend.calls == 1

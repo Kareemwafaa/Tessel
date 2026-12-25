@@ -47,6 +47,11 @@ class JobRepository:
             )
             return int(res.scalar_one())
 
+    async def list_active(self) -> Sequence[Job]:
+        """Every queued or running job, oldest first."""
+        async with self.sessions() as s:
+            return (await s.execute(select(Job).where(Job.status.in_(ACTIVE)).order_by(Job.created_at))).scalars().all()
+
     async def list_for_owner(self, owner: str, limit: int = 20, before: Optional[datetime] = None) -> Sequence[Job]:
         q = select(Job).where(Job.owner == owner)
         if before is not None:

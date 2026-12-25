@@ -11,12 +11,13 @@ messages are harmless because workers check the row before running.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 from typing import Optional
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..api.auth import Principal
 from ..backends.base import GenerateOptions
@@ -32,12 +33,14 @@ MAX_SIDE = 2048
 
 
 def normalise_image(data: bytes) -> bytes:
-    """Verify the upload is an image, shrink huge ones, re-encode as PNG."""
+    """Verify the upload is an image, turn it upright, shrink huge ones, re-encode as PNG."""
     try:
         with Image.open(io.BytesIO(data)) as probe:
             probe.verify()
         img = Image.open(io.BytesIO(data))
         img.load()
+        # Phones store portrait photos sideways with a tag that says how to turn them.
+        img = ImageOps.exif_transpose(img)
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as exc:
         raise AppError(400, "invalid_image", "Could not read the file as an image.") from exc
     if max(img.size) > MAX_SIDE:
@@ -86,8 +89,9 @@ async def submit_job(
             {"Retry-After": "10"},
         )
 
-    png = normalise_image(data)
-    input_key = f"inputs/{sha}.png"
+    # In a thread: a large photo takes a second or more, and the API must keep answering.
+    png = await asyncio.to_thread(normalise_image, data)
+    input_key = f"inputs/{hashlib.sha256(png).hexdigest()}.png"
     if await c.storage.size(input_key) is None:
         await c.storage.put_bytes(input_key, png, "image/png")
 
@@ -119,6 +123,18 @@ async def submit_job(
         log.exception("enqueue_failed_will_reconcile", job_id=str(job.id))
     log.info("job_submitted", job_id=str(job.id), owner=principal.owner, input_sha256=sha[:12])
     return job, False
+
+
+async def requeue_unfinished(c: Container) -> int:
+    """Lite mode, at start-up: the in-memory queue died with the previous process, so
+    jobs it left queued or running would never move again, and would count towards
+    their owner's in-flight limit forever."""
+    jobs = await c.jobs.list_active()
+    for job in jobs:
+        await c.queue.enqueue(str(job.id))
+    if jobs:
+        log.info("unfinished_jobs_requeued", count=len(jobs))
+    return len(jobs)
 
 
 def _replay(existing: Job, fingerprint: str) -> tuple[Job, bool]:
