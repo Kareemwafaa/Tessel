@@ -82,20 +82,17 @@ describe('App', () => {
     expect(text()).toContain('Detail');
   });
 
-  it('runs Check and redraw and shows its extra step', async () => {
+  it('runs Photo match', async () => {
     await start();
     const create = vi.spyOn(api, 'createJob').mockResolvedValue('j1');
     vi.spyOn(api, 'getJob').mockReturnValue(new Promise(() => undefined));
     await choose(photo());
-    el.querySelector<HTMLInputElement>('input[value=redraw]')!.click();
+    el.querySelector<HTMLInputElement>('input[value=photo]')!.click();
     await settle(fixture);
     expect(text()).not.toContain('Detail');
     button('Make the model').click();
     await settle(fixture);
-    expect(create.mock.calls[0][1]).toMatchObject({ reconstructor: 'redraw' });
-    expect([...el.querySelectorAll('.steps li')].map((li) => li.textContent!.trim())).toContain(
-      'Check and redraw',
-    );
+    expect(create.mock.calls[0][1]).toMatchObject({ reconstructor: 'photo' });
   });
 
   it('explains a wrong file type', async () => {

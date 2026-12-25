@@ -1,13 +1,15 @@
-"""Default backend: Zero123++ multi-view diffusion, then one of two reconstructors.
+"""Default backend: Zero123++ multi-view diffusion, then a reconstructor.
 
 segmented image --(Zero123++)--> 6 views --(U^2-Net)--> 6 masks
     --> reconstruction, one of:
           instantmesh  feed-forward LRM + FlexiCubes, ~10 s (default)
           neus         per-object NeuS fit + marching cubes, minutes ("classic")
-          redraw       instantmesh, checked against the photo; the parts of the views it
-                       contradicts are drawn again ("Check and redraw", ~2 min)
+          photo        instantmesh, then the photo's camera is found so that the photo itself
+                       can be painted on ("Photo match")
+          redraw       photo, and the parts of the views it contradicts are drawn again
+                       ("Check and redraw", experimental, benchmark and API only)
     --> cleanup (floaters, holes, Taubin smoothing, quadric decimation)
-    --> texture baked from the 6 views (and, with redraw, from the photo) --> .glb
+    --> texture baked from the 6 views (with photo and redraw, also from the photo) --> .glb
 """
 
 from __future__ import annotations
@@ -41,8 +43,8 @@ _TEXTURE = 0.88
 # Taubin iterations when the request does not say. NeuS surfaces are noisier.
 _SMOOTHING = {"instantmesh": 5, "neus": 10}
 
-# "redraw": diffusion steps of a full schedule (a round runs only its last part), and how well the
-# mesh's outline must fit the photo's before the photo is painted on.
+# "redraw": diffusion steps of a full schedule (a round runs only its last part). "photo" and
+# "redraw": how well the mesh's outline must fit the photo's before the photo is painted on.
 _REDRAW_STEPS = 40
 _PAINT_MIN_IOU = 0.8
 
@@ -189,16 +191,16 @@ class MultiViewBackend:
         """reconstruct_views() for every method, including those that look at the photo."""
         progress = progress or _no_progress
         if options.reconstructor in PHOTO_METHODS:
-            return self._check_and_redraw(image, view_arr, mask_arr, options, progress)
+            return self._match_photo(image, view_arr, mask_arr, options, progress)
         mesh, colors = self.reconstruct_views(view_arr, mask_arr, options, progress)
         return Reconstruction(mesh, colors, view_arr, mask_arr)
 
-    def _check_and_redraw(self, image, view_arr, mask_arr, options: GenerateOptions, progress) -> Reconstruction:
+    def _match_photo(self, image, view_arr, mask_arr, options: GenerateOptions, progress) -> Reconstruction:
         from ..pipeline import photo_check, redraw
 
         base = replace(options, reconstructor="instantmesh")
         if not photo_check.has_silhouette(image):
-            log.warning("redraw: the photo's background was not removed, so there is no outline to check against")
+            log.warning("the photo's background was not removed, so there is no outline to check against")
             return Reconstruction(*self.reconstruct_views(view_arr, mask_arr, base, progress), view_arr, mask_arr)
 
         def draw_again(keep, guide, disputed, strength, index):
@@ -216,8 +218,11 @@ class MultiViewBackend:
                 self.generator.offload()
             return multiview.views_to_arrays(views), np.stack([segmentation.view_mask(v) for v in views])
 
+        rounds = options.reconstructor == "redraw"  # otherwise only find the photo's camera
+
         def round_progress(f: float) -> None:
-            progress(_RECON[0] + f * (_CLEAN - _RECON[0]), "redrawing")
+            if rounds:
+                progress(_RECON[0] + f * (_CLEAN - _RECON[0]), "redrawing")
 
         progress(_RECON[0], "reconstructing")
         result = redraw.check_and_redraw(
@@ -227,10 +232,12 @@ class MultiViewBackend:
             cameras.zero123pp_cameras(view_arr.shape[1]),
             lambda v, m: self.reconstruct_views(v, m, base),
             draw_again,
+            config=None if rounds else redraw.RedrawConfig(strengths=()),
             progress=round_progress,
         )
         best = result.best
-        log.info("redraw: using round %d of %d", best.index, len(result.rounds) - 1)
+        if rounds:
+            log.info("redraw: using round %d of %d", best.index, len(result.rounds) - 1)
         camera = best.fit.camera if best.fit.iou >= _PAINT_MIN_IOU else None
         return Reconstruction(best.mesh, best.colors, best.views, best.masks, camera, result.rounds)
 

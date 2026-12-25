@@ -52,7 +52,6 @@ const PIPELINE = [
   { key: 'segmenting', label: 'Cut out', status: 'Cutting out the object' },
   { key: 'multiview', label: 'Draw six views', status: 'Drawing six views' },
   { key: 'reconstructing', label: 'Build surface', status: 'Building the surface' },
-  { key: 'redrawing', label: 'Check and redraw', status: 'Checking against your photo' },
   { key: 'meshing', label: 'Clean up', status: 'Cleaning up the mesh' },
   { key: 'texturing', label: 'Add colour', status: 'Adding the colour' },
   { key: 'export', label: 'Save file', status: 'Saving the file' },
@@ -103,11 +102,7 @@ export class App implements OnInit, OnDestroy {
   /** Whether the running job removes the background (adds the Segment step). */
   private readonly segmentStep = signal(true);
   protected readonly steps = computed(() =>
-    PIPELINE.filter(
-      (s) =>
-        (s.key !== 'segmenting' || this.segmentStep()) &&
-        (s.key !== 'redrawing' || this.engine() === 'redraw'),
-    ),
+    PIPELINE.filter((s) => s.key !== 'segmenting' || this.segmentStep()),
   );
   protected readonly resolutions = [
     { value: 128, label: 'Fast' },
@@ -116,7 +111,7 @@ export class App implements OnInit, OnDestroy {
   ];
   protected readonly engines = [
     { value: 'instantmesh', label: 'InstantMesh', time: 'About a minute' },
-    { value: 'redraw', label: 'Check and redraw', time: 'About two minutes' },
+    { value: 'photo', label: 'Photo match', time: 'About a minute' },
     { value: 'neus', label: 'NeuS', time: 'About six minutes' },
   ] as const;
   protected readonly engine = signal<Reconstructor>('instantmesh');

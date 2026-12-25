@@ -8,11 +8,12 @@ from typing import Optional, Protocol
 
 from PIL import Image
 
-# How the 6 views become a mesh: a feed-forward model (default), a per-object fit, or the
-# feed-forward model in a loop that checks against the photo and redraws what is wrong.
-RECONSTRUCTORS = ("instantmesh", "neus", "redraw")
+# How the 6 views become a mesh: a feed-forward model (default), a per-object fit, the
+# feed-forward model with the photo painted on, or that plus a loop that redraws what the photo
+# contradicts (benchmark and API only: ADR 0012 measured that the redraws do not help).
+RECONSTRUCTORS = ("instantmesh", "neus", "photo", "redraw")
 # These also look at the photo while reconstructing, not only at the views.
-PHOTO_METHODS = ("redraw",)
+PHOTO_METHODS = ("photo", "redraw")
 
 
 class ProgressFn(Protocol):

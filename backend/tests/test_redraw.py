@@ -305,6 +305,18 @@ def test_without_a_cutout_the_mode_falls_back_to_plain_instantmesh(monkeypatch):
     assert drawn == ["wrong"] and out.photo_camera is None and out.rounds == []
 
 
+def test_photo_match_paints_the_photo_without_redrawing(monkeypatch):
+    backend, truth, drawn = fake_backend(monkeypatch)
+    opts = GenerateOptions(reconstructor="photo", target_faces=0, seed=3)
+    photo = take_photo(truth)
+    _, views, masks = backend.make_views(photo, opts)
+    stages = []
+    out = backend.reconstruct(photo, views, masks, opts, lambda v, stage=None: stages.append(stage))
+    assert drawn == ["wrong"] and len(out.rounds) == 1
+    assert out.photo_camera is not None
+    assert "redrawing" not in stages  # the app has no such step for this mode
+
+
 def test_the_benchmark_compares_it_on_the_same_views(tmp_path, monkeypatch):
     pytest.importorskip("xatlas")
     backend, truth, drawn = fake_backend(monkeypatch)

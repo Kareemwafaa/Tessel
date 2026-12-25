@@ -24,10 +24,17 @@ from pathlib import Path
 
 import numpy as np
 
-METHOD_LABELS = {"instantmesh": "InstantMesh", "neus": "NeuS (classic)", "redraw": "Check and redraw"}
+from ..backends.base import PHOTO_METHODS
+
+METHOD_LABELS = {
+    "instantmesh": "InstantMesh",
+    "neus": "NeuS (classic)",
+    "photo": "Photo match",
+    "redraw": "Check and redraw",
+}
 VIEWS_LABELS = {"generated": "Zero123++ views", "oracle": "ground-truth views"}
 # Categorical slots 1 to 3 of the reference palette (validated for colour-vision deficiency).
-METHOD_COLORS = {"instantmesh": "#257de0", "neus": "#f47230", "redraw": "#00b894"}
+METHOD_COLORS = {"instantmesh": "#257de0", "neus": "#f47230", "photo": "#b0329b", "redraw": "#00b894"}
 FALLBACK_COLORS = ("#6a4ce2", "#ec4647")
 
 # (key in the row, column title, higher is better, format)
@@ -43,8 +50,8 @@ COLUMNS = (
 # Only with --texture.
 FRONT_COLUMN = ("front.psnr", "Front PSNR (dB) ↑", True, "{:.2f}")
 # Methods compared object by object: the first against each of the others.
-SHORT_NAMES = {"instantmesh": "InstantMesh", "neus": "NeuS", "redraw": "Check and redraw"}
-PAIRS = (("instantmesh", "neus"), ("redraw", "instantmesh"))
+SHORT_NAMES = {"instantmesh": "InstantMesh", "neus": "NeuS", "photo": "Photo match", "redraw": "Check and redraw"}
+PAIRS = (("instantmesh", "neus"), ("photo", "instantmesh"), ("redraw", "instantmesh"), ("redraw", "photo"))
 
 
 def load_rows(path: Path) -> list[dict]:
@@ -103,7 +110,7 @@ class Group:
 
 
 def groups(rows: list[dict]) -> list[Group]:
-    order = {"instantmesh": 0, "redraw": 1, "neus": 2}
+    order = {"instantmesh": 0, "photo": 1, "redraw": 2, "neus": 3}
     objects = {r["object"] for r in rows}
     keys = sorted({(r["method"], r["views"]) for r in rows}, key=lambda k: (k[1] != "generated", order.get(k[0], 9), k))
     return [Group(m, v, [r for r in rows if r["method"] == m and r["views"] == v], len(objects)) for m, v in keys]
@@ -172,7 +179,7 @@ def markdown(rows: list[dict], config: dict | None = None) -> str:
     for a, b in PAIRS:
         if a not in methods or b not in methods:
             continue
-        for key, title, hb, _ in columns if a == "redraw" else COLUMNS[:5]:
+        for key, title, hb, _ in columns if a in PHOTO_METHODS else COLUMNS[:5]:
             pr = paired(rows, a, b, "generated", key, hb)
             if pr:
                 notes.append(

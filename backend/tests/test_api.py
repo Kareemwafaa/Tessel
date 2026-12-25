@@ -190,7 +190,7 @@ def test_short_env_names_for_defaults(monkeypatch):
 def test_reconstructor_and_quality_fields(client):
     assert submit(client, reconstructor="magic").json()["code"] == "validation_error"
     assert submit(client, texture_size="64").json()["code"] == "validation_error"
-    for method in ("instantmesh", "neus", "redraw"):
+    for method in ("instantmesh", "neus", "photo", "redraw"):
         r = submit(client, reconstructor=method, texture="false", target_faces="0")
         assert r.status_code == 202
         assert wait_for(client, r.json()["job_id"])["status"] == "succeeded"

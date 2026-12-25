@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run (or resume) the benchmark")
     run.add_argument("--out", type=Path, required=True, help="results folder (resumes if it has results)")
     run.add_argument("--data", type=Path, default=Path.home() / ".cache" / "tessel" / "gso", help="GSO download cache")
-    run.add_argument("--methods", type=_csv, default=("instantmesh", "neus"), help="of: instantmesh, neus, redraw")
+    run.add_argument("--methods", type=_csv, default=("instantmesh", "neus"), help="instantmesh, neus, photo, redraw")
     run.add_argument("--texture", action="store_true", help="also bake and score the textures")
     run.add_argument("--objects", type=int, default=30, help="size of the hashed GSO subset")
     run.add_argument("--names", type=_csv, default=None, help="explicit GSO model names instead of the subset")
@@ -95,7 +95,7 @@ def _backend(args, need_diffusion: bool):
     from ..core.config import Settings
 
     s = Settings()
-    needs_lrm = bool({"instantmesh", "redraw"} & set(args.methods))
+    needs_lrm = bool({"instantmesh", "photo", "redraw"} & set(args.methods))
     backend = MultiViewBackend(
         s.zero123pp_model,
         s.zero123pp_pipeline,
